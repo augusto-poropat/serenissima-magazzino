@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f5d73">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Magazzino">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icona-180.png">
+<title>Magazzino</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icona.svg" type="image/svg+xml">
+<link rel="icon" href="icona-192.png" type="image/png" sizes="192x192">
+<style>
+:root{--bg:#f4f6f7;--card:#fff;--tx:#14212b;--mu:#5b6b76;--li:#dfe5e8;--pr:#0f5d73;--prt:#fff;--ok:#1f7a3f;--ko:#b3261e;--wa:#9a5b00;--wab:#fff4e0}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1417;--card:#192125;--tx:#e8eef1;--mu:#9aabb5;--li:#2a353b;--pr:#3fa7c4;--prt:#06222b;--ok:#5cc98a;--ko:#ff8a80;--wa:#ffc266;--wab:#2e2410}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--pr);color:var(--prt);padding:10px 14px calc(10px) 14px;padding-top:max(10px,env(safe-area-inset-top));display:flex;align-items:center;gap:10px}
+header b{font-size:17px}header .sede{opacity:.85;font-size:14px}
+#sync{margin-left:auto;font-size:13px;padding:3px 8px;border-radius:12px;background:rgba(255,255,255,.18);white-space:nowrap}
+main{padding:12px 14px 96px;max-width:640px;margin:0 auto}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--li);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav a{flex:1;text-align:center;padding:10px 4px 12px;color:var(--mu);text-decoration:none;font-size:13px;font-weight:600}
+nav a.on{color:var(--pr)}nav a span{display:block;font-size:20px;line-height:1.1}
+.card{background:var(--card);border-radius:14px;padding:14px;margin:0 0 12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+input[type=search],input[type=text],input[type=url]{width:100%;font-size:17px;padding:12px 14px;border:1px solid var(--li);border-radius:12px;background:var(--card);color:var(--tx)}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:16px;font-size:18px;font-weight:700;background:var(--pr);color:var(--prt);cursor:pointer;touch-action:manipulation}
+.btn.sec{background:transparent;color:var(--pr);border:2px solid var(--pr)}
+.btn.pic{display:inline-block;width:auto;padding:9px 14px;font-size:15px}
+.btn:active{transform:scale(.98)}
+.riga{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--li);color:inherit;text-decoration:none}
+.riga:last-child{border-bottom:0}.riga .t{flex:1;min-width:0}.riga .n{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mu{color:var(--mu);font-size:14px}.g{font-variant-numeric:tabular-nums;font-weight:700;font-size:18px;min-width:2.2em;text-align:right}
+.bad{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:10px;background:var(--wab);color:var(--wa)}
+.bad.ko{background:rgba(179,38,30,.12);color:var(--ko)}.bad.ok{background:rgba(31,122,63,.12);color:var(--ok)}
+.big{font-size:64px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.step{display:flex;align-items:center;gap:10px;margin:10px 0}
+.step button{width:56px;height:56px;border-radius:50%;border:2px solid var(--pr);background:transparent;color:var(--pr);font-size:28px;font-weight:700}
+.step output{flex:1;text-align:center;font-size:34px;font-weight:800;font-variant-numeric:tabular-nums}
+#toast{position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom));max-width:616px;margin:0 auto;background:#14212b;color:#fff;border-radius:12px;padding:12px 14px;display:none;align-items:center;gap:12px;z-index:9;font-size:15px}
+#toast button{margin-left:auto;background:none;border:0;color:#7fd3ea;font-weight:800;font-size:15px}
+h2{font-size:19px;margin:4px 0 10px}h3{font-size:16px;margin:14px 0 6px}
+.qn{width:64px;font-size:17px;padding:8px;border:1px solid var(--li);border-radius:10px;text-align:center;background:var(--card);color:var(--tx)}
+video{width:100%;border-radius:14px;background:#000;max-height:60vh;object-fit:cover}
+.chk{width:26px;height:26px}
+</style>
+</head>
+<body>
+<header><b>Magazzino</b><span class="sede" id="sede"></span><span id="sync">…</span></header>
+<main id="main"></main>
+<div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
+<nav id="nav">
+  <a href="#" data-r="home"><span>⌕</span>Cerca</a>
+  <a href="#scan" data-r="scan"><span>▣</span>Scansiona</a>
+  <a href="#lista" data-r="lista"><span>☰</span>Venerdì</a>
+  <a href="#giacenze" data-r="giacenze"><span>▦</span>Giacenze</a>
+</nav>
+<script>
+'use strict';
+const T0 = performance.now();
+window.__t = {boot: null, azioni: [], sync: [], pull: []};
+// ---------- stato locale (localStorage: lettura sincrona = apertura istantanea) ----------
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('mg_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('mg_' + k, JSON.stringify(v)); } catch (e) {} }
+};
+// Configurazione del telefono (api, sede, token): niente valori predefiniti nel codice. Si inserisce una volta sola dalla schermata
+// «Attiva questo telefono» o da un link #attiva=<base64url di JSON {api,sede,token}>; il frammento viene tolto subito dall'indirizzo.
+const LOCALE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+function leggiAttivazione(h) {
+  try {
+    let b = h.slice(8).replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '=';
+    const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0))));
+    return validaCfg(j.api, j.sede, j.token) ? {api: String(j.api).trim(), sede: String(j.sede).trim().toLowerCase(), token: String(j.token).trim()} : null;
+  } catch (e) { return null; }
+}
+function validaCfg(api, sede, token) {
+  api = String(api || '').trim(); sede = String(sede || '').trim(); token = String(token || '').trim();
+  return /^https:\/\/\S+$/i.test(api) && /^[a-z0-9_-]{2,40}$/i.test(sede) && token.length >= 4;
+}
+function gestisciAttiva() {
+  if (!location.hash.startsWith('#attiva=')) return false;
+  const a = leggiAttivazione(location.hash);
+  history.replaceState(null, '', location.pathname + location.search);      // il codice non resta nella cronologia
+  if (a) { const v = LS.get('cfg', {}); LS.set('cfg', Object.assign({chi: ''}, v, a)); if (v.sede !== a.sede) ['cat', 'base', 'seq', 'coda', 'recenti'].forEach(k => localStorage.removeItem('mg_' + k)); }
+  return true;
+}
+gestisciAttiva();
+window.addEventListener('hashchange', () => { if (gestisciAttiva()) location.reload(); });   // link aperto con l'app già aperta
+const CFG = Object.assign({api: '', sede: '', token: '', chi: ''}, LS.get('cfg', {}));
+if (LOCALE && !CFG.sede) {          // solo ramo locale: la sede di sviluppo la dice il server locale (/api/sede)
+  try { const x = new XMLHttpRequest(); x.open('GET', '/api/sede', false); x.send(); if (x.status === 200) CFG.sede = JSON.parse(x.responseText).sede || ''; } catch (e) {}
+}
+const attivo = () => LOCALE ? !!CFG.sede : !!(CFG.api && CFG.sede && CFG.token);
+let CAT = LS.get('cat', null), IDX = {};
+let BASE = LS.get('base', {}), SEQ = LS.get('seq', 0);
+let CODA = LS.get('coda', []);           // movimenti non ancora confermati dal server
+let RECENTI = LS.get('recenti', []);
+let inVolo = false, ritardo = 0, ultimoErr = '';
+function indicizza() { IDX = {}; (CAT ? CAT.varianti : []).forEach(x => { IDX[x.id] = x; x._q = norm(x.id + ' ' + x.p + ' ' + x.v); }); }
+function norm(s) { return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
+function giac(id) {
+  let g = BASE[id] || 0;
+  for (const m of CODA) if (m.id === id) g = m.tipo === 'C' ? m.q : g + (m.tipo === 'E' ? m.q : -m.q);
+  return g;
+}
+const breve = p => p.split(' — ')[0].replace(/\s*\((?:oggi|tipo)[^)]*\)/i, '');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const aScaffale = x => x.k === 'a scorta' || x.k === 'a richiesta';
+function statoVar(x, g) {
+  if (!aScaffale(x)) return '<span class="bad">non a scorta</span>';
+  if (g < 0) return '<span class="bad ko">da contare</span>';
+  if (g <= +x.s) return '<span class="bad ko">sotto soglia</span>';
+  return '<span class="bad ok">ok</span>';
+}
+// ---------- rete ----------
+function url(azione, q) {
+  const s = 'sede=' + encodeURIComponent(CFG.sede) + (q || '');
+  if (CFG.api) return CFG.api + '?azione=' + azione + '&' + s + '&token=' + encodeURIComponent(CFG.token);
+  if (!LOCALE) throw new Error('da attivare');
+  return '/api/' + azione + '?' + s;
+}
+async function post(azione, corpo) {
+  if (!CFG.api && !LOCALE) throw new Error('da attivare');
+  corpo.sede = CFG.sede; corpo.azione = azione; corpo.token = CFG.token;
+  const r = await fetch(CFG.api ? url(azione) : '/api/' + azione, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(corpo)});
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function flush() {
+  if (!attivo()) return;
+  if (inVolo || !CODA.length) return mostraSync();
+  inVolo = true; mostraSync();
+  const lotto = CODA.slice(), t = performance.now();
+  try {
+    const r = await post('movimenti', {movimenti: lotto.map(({uid, t, id, tipo, q, chi}) => ({uid, t, id, tipo, q, chi}))});
+    const fatti = new Set(lotto.map(m => m.uid));
+    CODA = CODA.filter(m => !fatti.has(m.uid));
+    BASE = r.giacenze; SEQ = r.seq; ritardo = 0; ultimoErr = '';
+    LS.set('coda', CODA); LS.set('base', BASE); LS.set('seq', SEQ);
+    window.__t.sync.push(Math.round(performance.now() - t));
+    aggiornaNumeri();
+  } catch (e) {
+    ultimoErr = e.message; ritardo = Math.min(30000, ritardo ? ritardo * 2 : 2000);
+    setTimeout(flush, ritardo);
+  } finally { inVolo = false; mostraSync(); if (CODA.length && !ritardo) setTimeout(flush, 0); }
+}
+async function pull() {
+  if (!attivo()) return;
+  const t = performance.now();
+  try {
+    const [c, s] = await Promise.all([
+      fetch(url('catalogo')).then(r => r.ok ? r.json() : null),
+      fetch(url('stato')).then(r => r.ok ? r.json() : null)]);
+    window.__t.pull.push(Math.round(performance.now() - t));
+    if (c && c.varianti && JSON.stringify(c) !== JSON.stringify(CAT)) { CAT = c; LS.set('cat', CAT); indicizza(); render(); }
+    if (s && !inVolo && s.seq >= SEQ) { BASE = s.giacenze; SEQ = s.seq; LS.set('base', BASE); LS.set('seq', SEQ); aggiornaNumeri(); }
+    ultimoErr = '';
+  } catch (e) { ultimoErr = 'offline'; }
+  mostraSync();
+}
+function mostraSync() {
+  const el = document.getElementById('sync');
+  if (!attivo()) { el.textContent = 'da attivare'; return; }
+  el.textContent = CODA.length ? (ultimoErr ? '⚠ ' + CODA.length + ' in attesa' : '↻ ' + CODA.length + ' in invio') : (ultimoErr ? '⚠ offline' : '✓ salvato');
+}
+// ---------- movimenti (aggiornamento ottimistico: la schermata cambia subito, l'invio va in sottofondo) ----------
+let ultimo = null, tToast = 0;
+function movimento(id, tipo, q) {
+  const t0 = performance.now();
+  const prima = giac(id);
+  const m = {uid: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()), t: new Date().toISOString(), id, tipo, q, chi: CFG.chi, prima};
+  CODA.push(m); LS.set('coda', CODA); mostraSync();
+  RECENTI = [id].concat(RECENTI.filter(x => x !== id)).slice(0, 8); LS.set('recenti', RECENTI);
+  aggiornaNumeri();
+  window.__t.azioni.push(+(performance.now() - t0).toFixed(1));
+  ultimo = m;
+  const testo = tipo === 'U' ? 'Uscita 1 confezione' : tipo === 'E' ? 'Entrata +' + q : 'Conteggio = ' + q;
+  toast(testo + ' · ' + esc(IDX[id] ? IDX[id].v : id));
+  setTimeout(flush, 0);
+}
+function annulla() {
+  if (!ultimo) return;
+  const m = ultimo; ultimo = null;
+  const i = CODA.findIndex(x => x.uid === m.uid);
+  if (i >= 0 && !inVolo) { CODA.splice(i, 1); LS.set('coda', CODA); }
+  else movimento(m.id, m.tipo === 'E' ? 'U' : m.tipo === 'U' ? 'E' : 'C', m.tipo === 'C' ? m.prima : m.q);
+  aggiornaNumeri(); toast('Annullato', true); ultimo = null;
+}
+function toast(msg, senzaAnnulla) {
+  const el = document.getElementById('toast');
+  document.getElementById('tmsg').innerHTML = msg;
+  document.getElementById('tundo').style.display = senzaAnnulla ? 'none' : '';
+  el.style.display = 'flex'; clearTimeout(tToast);
+  tToast = setTimeout(() => { el.style.display = 'none'; ultimo = null; }, senzaAnnulla ? 1500 : 6000);
+}
+function aggiornaNumeri() {
+  document.querySelectorAll('[data-g]').forEach(el => { el.textContent = giac(el.dataset.g); });
+  document.querySelectorAll('[data-st]').forEach(el => { const x = IDX[el.dataset.st]; if (x) el.innerHTML = statoVar(x, giac(x.id)); });
+}
+// ---------- calendario: ogni venerdì c'è una revisione; completa il 1° e il 3° del mese, negli altri solo i prodotti a controllo settimanale ----------
+function prossimaRevisione(oggi) {
+  const d = new Date(oggi.getFullYear(), oggi.getMonth(), oggi.getDate());
+  d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7));          // oggi, se è venerdì; altrimenti il prossimo
+  const n = Math.ceil(d.getDate() / 7);                          // 1°, 2°, 3°, 4° o 5° venerdì del mese
+  return {d, n, completa: n === 1 || n === 3};
+}
+const fmt = d => d.toLocaleDateString('it-IT', {weekday: 'short', day: '2-digit', month: '2-digit'});
+// ---------- viste ----------
+const M = () => document.getElementById('main');
+function rigaVar(x) {
+  const g = giac(x.id);
+  return `<a class="riga" href="#v/${x.id}"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.id)}</div></div><span data-st="${x.id}">${statoVar(x, g)}</span><span class="g" data-g="${x.id}">${g}</span></a>`;
+}
+function vHome() {
+  const r = RECENTI.map(id => IDX[id]).filter(Boolean);
+  M().innerHTML = `<div class="card"><input id="q" type="search" placeholder="Cerca prodotto, taglia, colore, codice…" autocomplete="off" enterkeyhint="search"><div id="ris"></div></div>
+  ${r.length ? `<div class="card"><h3 style="margin-top:0">Usati di recente</h3>${r.map(rigaVar).join('')}</div>` : ''}
+  <div class="card mu">Sul ripiano c'è il codice QR: inquadralo con la fotocamera (o tocca <b>Scansiona</b>). Quando <b>apri una confezione nuova</b> premi «Apro una confezione». Quando <b>arriva la merce</b> usa «Arrivo merce».</div>`;
+  const q = document.getElementById('q');
+  q.addEventListener('input', () => cerca(q.value));
+}
+function cerca(s) {
+  const t = norm(s).split(/\s+/).filter(Boolean);
+  const out = !t.length ? [] : CAT.varianti.filter(x => t.every(w => x._q.includes(w)));
+  out.sort((a, b) => aScaffale(b) - aScaffale(a));
+  document.getElementById('ris').innerHTML = out.slice(0, 40).map(rigaVar).join('') + (out.length > 40 ? `<div class="mu">… altri ${out.length - 40}: aggiungi una parola</div>` : (t.length && !out.length ? '<div class="mu" style="padding:10px 2px">Nessun prodotto trovato</div>' : ''));
+}
+let nArrivo = 1;
+function vVar(id) {
+  const x = IDX[id];
+  if (!x) { M().innerHTML = `<div class="card"><h2>Codice ${esc(id)} non trovato</h2><p class="mu">Il catalogo del telefono potrebbe essere vecchio: riprova tra un momento.</p></div>`; return; }
+  nArrivo = 1;
+  const g = giac(id);
+  M().innerHTML = `<div class="card"><div class="mu">${esc(x.id)}</div><h2 style="margin:2px 0 2px">${esc(breve(x.p))}</h2>
+    <div style="font-size:20px;font-weight:700">${esc(x.v)}</div><div class="mu">${esc(x.c)}</div></div>
+  <div class="card" style="text-align:center"><div class="mu">Confezioni chiuse sul ripiano</div><div class="big" data-g="${id}">${g}</div>
+    <div style="margin-top:6px" data-st="${id}">${statoVar(x, g)}</div>
+    <div class="mu" style="margin-top:6px">${aScaffale(x) ? `In lista il venerdì se ≤ ${x.s} · si ricarica fino a ${x.S}${x.rv === 'settimanale' ? ' · revisione settimanale' : ''}` : 'Non tenuto a scorta: si ordina quando serve'}</div></div>
+  <button class="btn" id="bU">Apro una confezione&nbsp; −1</button>
+  <div class="card" style="margin-top:12px"><h3 style="margin-top:0">Arrivo merce</h3>
+    <div class="step"><button id="m">−</button><output id="n">1</output><button id="p">+</button></div>
+    <button class="btn sec" id="bE">Metti sul ripiano&nbsp; +<span id="n2">1</span></button></div>
+  <details class="card"><summary class="mu">Correggi il conteggio</summary>
+    <p class="mu">Solo se il numero sullo schermo non corrisponde alle confezioni chiuse sul ripiano.</p>
+    <div style="display:flex;gap:10px"><input id="cc" class="qn" type="number" inputmode="numeric" min="0" value="${Math.max(0, g)}"><button class="btn pic" id="bC">Salva conteggio</button></div></details>`;
+  const n = () => { document.getElementById('n').textContent = nArrivo; document.getElementById('n2').textContent = nArrivo; };
+  document.getElementById('bU').onclick = () => movimento(id, 'U', 1);
+  document.getElementById('m').onclick = () => { nArrivo = Math.max(1, nArrivo - 1); n(); };
+  document.getElementById('p').onclick = () => { nArrivo++; n(); };
+  document.getElementById('bE').onclick = () => movimento(id, 'E', nArrivo);
+  document.getElementById('bC').onclick = () => { const v = parseInt(document.getElementById('cc').value, 10); if (v >= 0) movimento(id, 'C', v); };
+}
+function listaVenerdi() {
+  const oggi = new Date(), rev = prossimaRevisione(oggi);
+  const righe = CAT.varianti.filter(aScaffale).filter(x => rev.completa || x.rv === 'settimanale').map(x => ({x, g: giac(x.id)})).filter(r => r.g <= +r.x.s && +r.x.S > 0)
+    .map(r => Object.assign(r, {q: +r.x.S - Math.max(0, r.g)}));
+  righe.sort((a, b) => (b.x.k === 'a scorta') - (a.x.k === 'a scorta') || a.x.id.localeCompare(b.x.id));
+  return {rev, righe};
+}
+let SPUNTE = {}, QMOD = {};
+function vLista() {
+  const {rev, righe} = listaVenerdi();
+  const oggiVen = rev.d.toDateString() === new Date().toDateString();
+  M().innerHTML = `<div class="card"><h2>Lista per il venerdì · ${rev.completa ? 'revisione completa' : 'revisione settimanale'}</h2>
+    <div class="mu">${oggiVen ? 'Revisione di oggi' : 'Prossima revisione'}: <b>${fmt(rev.d)}</b> (${rev.n}° venerdì). ${rev.completa ? 'Sotto soglia ora' : 'Oggi solo i prodotti a controllo settimanale: sotto soglia ora'}: <b>${righe.length}</b> voci.<br>
+    Controllate a colpo d'occhio sul ripiano, correggete la quantità se serve, spuntate. Nessun ordine parte da solo.</div></div>
+  <div class="card">${righe.length ? righe.map(r => `<div class="riga"><input class="chk" type="checkbox" data-k="${r.x.id}" ${SPUNTE[r.x.id] ? 'checked' : ''}>
+     <div class="t"><div class="n">${esc(breve(r.x.p))}</div><div class="mu">${esc(r.x.v)} · ${esc(r.x.c)} · ci sono <b data-g="${r.x.id}">${r.g}</b>${r.x.rv === 'settimanale' ? ' · settimanale' : ''}</div></div>
+     <input class="qn" type="number" inputmode="numeric" min="0" data-q="${r.x.id}" value="${QMOD[r.x.id] != null ? QMOD[r.x.id] : r.q}"></div>`).join('') : '<div class="mu">Niente sotto soglia.</div>'}</div>
+  ${righe.length ? `<button class="btn" id="bCopia">Copia la lista per l'ordine</button><div style="height:10px"></div><button class="btn sec" id="bSalva">Salva la revisione</button>` : ''}`;
+  M().querySelectorAll('[data-k]').forEach(c => c.onchange = () => { SPUNTE[c.dataset.k] = c.checked; });
+  M().querySelectorAll('[data-q]').forEach(c => c.oninput = () => { QMOD[c.dataset.q] = c.value; });
+  const raccogli = () => righe.map(r => ({id: r.x.id, prodotto: breve(r.x.p), variante: r.x.v, confezione: r.x.c, giacenza: r.g,
+    quantita: parseInt(QMOD[r.x.id] != null ? QMOD[r.x.id] : r.q, 10) || 0, controllato: !!SPUNTE[r.x.id]})).filter(r => r.quantita > 0);
+  if (!righe.length) return;
+  document.getElementById('bCopia').onclick = async () => {
+    const txt = 'Ordine ' + CFG.sede + ' ' + fmt(rev.d) + '\n' + raccogli().map(r => `${r.quantita} x ${r.prodotto} — ${r.variante} (${r.confezione}) [${r.id}]`).join('\n');
+    try { await navigator.clipboard.writeText(txt); toast('Lista copiata', true); } catch (e) { prompt('Copia la lista:', txt); }
+  };
+  document.getElementById('bSalva').onclick = async () => {
+    const rr = raccogli(), nc = rr.filter(r => !r.controllato).length;
+    if (nc && !confirm(nc + ' voci non spuntate. Salvare comunque?')) return;
+    try { await post('revisione', {data: new Date().toISOString(), revisione: [rev.d.getFullYear(), String(rev.d.getMonth() + 1).padStart(2, '0'), String(rev.d.getDate()).padStart(2, '0')].join('-'), chi: CFG.chi, righe: rr}); toast('Revisione salvata', true); }
+    catch (e) { toast('Senza rete: riprova tra poco', true); }
+  };
+}
+function vGiacenze() {
+  const v = CAT.varianti.filter(aScaffale);
+  M().innerHTML = `<div class="card"><h2>Giacenze</h2><input id="f" type="search" placeholder="Filtra…"><label class="mu" style="display:flex;gap:8px;align-items:center;margin-top:10px">
+    <input type="checkbox" id="modo"> Conteggio (inventario): scrivi quante confezioni chiuse ci sono</label></div><div class="card" id="el"></div>
+    <button class="btn" id="bSalvaC" style="display:none">Salva i conteggi</button>`;
+  const el = document.getElementById('el'), f = document.getElementById('f'), modo = document.getElementById('modo'), bS = document.getElementById('bSalvaC');
+  const disegna = () => {
+    const t = norm(f.value).split(/\s+/).filter(Boolean);
+    const lst = v.filter(x => t.every(w => x._q.includes(w)));
+    el.innerHTML = lst.length ? lst.map(x => modo.checked
+      ? `<div class="riga"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.id)} · ora ${giac(x.id)}</div></div><input class="qn" type="number" inputmode="numeric" min="0" data-c="${x.id}" placeholder="${giac(x.id)}"></div>`
+      : rigaVar(x)).join('') : '<div class="mu">Nessuna voce</div>';
+    bS.style.display = modo.checked ? '' : 'none';
+  };
+  f.oninput = disegna; modo.onchange = disegna; disegna();
+  bS.onclick = () => {
+    let n = 0;
+    el.querySelectorAll('[data-c]').forEach(i => { if (i.value !== '' && +i.value >= 0) { movimento(i.dataset.c, 'C', parseInt(i.value, 10)); n++; } });
+    toast(n + ' conteggi salvati', true); disegna();
+  };
+}
+let flusso = null;
+async function vScan() {
+  M().innerHTML = `<div class="card"><h2>Scansiona il QR del ripiano</h2><video id="vid" playsinline muted></video><div class="mu" id="sm" style="margin-top:8px"></div></div>
+    <div class="card mu">In alternativa apri la fotocamera del telefono e inquadra il QR: si apre direttamente la scheda del prodotto.</div>`;
+  const sm = document.getElementById('sm');
+  if (!('BarcodeDetector' in window)) { sm.textContent = 'Questo browser non legge i QR dall\'app: usa la fotocamera del telefono oppure Cerca.'; return; }
+  try {
+    const det = new BarcodeDetector({formats: ['qr_code']});
+    flusso = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
+    const vid = document.getElementById('vid'); vid.srcObject = flusso; await vid.play();
+    sm.textContent = 'Inquadra il codice…';
+    const giro = async () => {
+      if (!flusso || location.hash !== '#scan') return;
+      try { const c = await det.detect(vid); if (c.length) { const id = idDaCodice(c[0].rawValue); if (id) { location.hash = '#v/' + id; return; } } } catch (e) {}
+      setTimeout(giro, 120);
+    };
+    giro();
+  } catch (e) { sm.textContent = 'Fotocamera non disponibile: ' + e.message; }
+}
+function ferma() { if (flusso) { flusso.getTracks().forEach(t => t.stop()); flusso = null; } }
+function idDaCodice(s) { const m = /(?:#v\/)?(P\d{4}-[A-Z0-9-]+)/i.exec(s || ''); return m ? m[1].toUpperCase() : null; }
+function vAttiva() {
+  M().innerHTML = `<form class="card" onsubmit="return false"><h2>Attiva questo telefono</h2>
+   <p class="mu">Si fa una volta sola. Servono i tre dati che ti ha dato il responsabile.</p>
+   <label class="mu">Indirizzo del server della sede</label><input type="url" id="a_api" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…">
+   <label class="mu">Sede</label><input type="text" id="a_sede" autocomplete="off" autocapitalize="off" spellcheck="false">
+   <label class="mu">Codice della sede</label><input type="password" id="a_tok" autocomplete="off" autocapitalize="off" spellcheck="false">
+   <p class="mu" id="a_msg"></p>
+   <button type="button" class="btn pic" id="a_ok">Attiva</button></form>`;
+  document.getElementById('a_ok').onclick = async () => {
+    const api = document.getElementById('a_api').value.trim(), sede = document.getElementById('a_sede').value.trim().toLowerCase(), token = document.getElementById('a_tok').value.trim();
+    const msg = document.getElementById('a_msg');
+    if (!validaCfg(api, sede, token)) { msg.textContent = 'Controlla i tre campi: l\'indirizzo deve iniziare con https://'; return; }
+    msg.textContent = 'Controllo e scarico il catalogo…';
+    const prova = Object.assign({}, CFG, {api, sede, token});
+    try {
+      const r = await fetch(prova.api + '?azione=catalogo&sede=' + encodeURIComponent(sede) + '&token=' + encodeURIComponent(token));
+      const c = r.ok ? await r.json() : null;
+      if (!c || !c.varianti) { msg.textContent = 'Indirizzo, sede o codice non validi.'; return; }
+      if (CFG.sede !== sede) ['cat', 'base', 'seq', 'coda', 'recenti'].forEach(k => localStorage.removeItem('mg_' + k));
+      Object.assign(CFG, prova); LS.set('cfg', CFG);
+      CAT = c; LS.set('cat', CAT); BASE = LS.get('base', {}); SEQ = LS.get('seq', 0); CODA = LS.get('coda', []); RECENTI = LS.get('recenti', []);
+      indicizza(); aggiornaTesta(); render(); pull(); flush();      // si torna alla vista richiesta (#v/ID, ecc.)
+    } catch (e) { msg.textContent = 'Server non raggiungibile: controlla l\'indirizzo e la rete.'; }
+  };
+}
+function disattiva() {
+  const n = CODA.length;
+  if (!confirm('Disattivare questo telefono? Dovrai inserire di nuovo indirizzo, sede e codice.' + (n ? '\n\nATTENZIONE: ' + n + ' movimenti non ancora inviati andranno persi.' : ''))) return;
+  ['cfg', 'cat', 'base', 'seq', 'coda', 'recenti'].forEach(k => localStorage.removeItem('mg_' + k));
+  location.replace(location.pathname + location.search);
+}
+function codiceMascherato(t) { return t ? '••••' + String(t).slice(-4) : '—'; }
+function vImpostazioni() {
+  M().innerHTML = `<div class="card"><h2>Impostazioni del telefono</h2>
+   <label class="mu">Chi usa questo telefono (facoltativo)</label><input type="text" id="chi" value="${esc(CFG.chi)}">
+   <p class="mu">Sede: <b>${esc(CFG.sede)}</b> · server: <b>${esc(CFG.api || 'questo computer')}</b> · codice: <b>${esc(codiceMascherato(CFG.token))}</b> · movimenti in attesa: ${CODA.length}</p>
+   <button class="btn pic" id="ok">Salva</button>
+   <p><button class="btn sec pic" id="dis">Cambia sede / disattiva</button></p>
+   <p class="mu"><b>iPhone:</b> usa l'app da Safari (non dall'icona sulla schermata Home), perché la fotocamera apre i QR in Safari.</p></div>`;
+  document.getElementById('dis').onclick = disattiva;
+  document.getElementById('ok').onclick = () => { CFG.chi = document.getElementById('chi').value.trim(); LS.set('cfg', CFG); toast('Salvato', true); };
+}
+function render() {
+  const h = location.hash.slice(1);
+  if (h !== 'scan') ferma();
+  const r = h.startsWith('v/') ? 'var' : (h || 'home');
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
+  if (!attivo()) { vAttiva(); return; }
+  if (!CAT) { M().innerHTML = '<div class="card">Primo avvio: scarico il catalogo…</div>'; return; }
+  if (r === 'var') vVar(decodeURIComponent(h.slice(2)).toUpperCase());
+  else if (r === 'lista') vLista();
+  else if (r === 'giacenze') vGiacenze();
+  else if (r === 'scan') vScan();
+  else if (r === 'impostazioni') vImpostazioni();
+  else vHome();
+  window.scrollTo(0, 0);
+}
+// ---------- avvio ----------
+function aggiornaTesta() { document.getElementById('sede').textContent = CFG.sede ? CFG.sede.charAt(0).toUpperCase() + CFG.sede.slice(1) : '—'; }
+aggiornaTesta();
+document.getElementById('sede').onclick = () => { location.hash = '#impostazioni'; };
+document.getElementById('tundo').onclick = annulla;
+window.addEventListener('hashchange', render);
+indicizza(); render(); mostraSync();
+window.__t.boot = +(performance.now()).toFixed(1);        // ms dall'inizio della navigazione alla prima schermata
+pull(); flush();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { pull(); flush(); } });
+window.addEventListener('online', () => { ritardo = 0; flush(); pull(); });
+setInterval(() => { if (!document.hidden) pull(); }, 60000);
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}   // chiede al telefono di non cancellare i dati
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
