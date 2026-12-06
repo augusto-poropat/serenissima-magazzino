@@ -27,7 +27,7 @@ body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.35 -apple-system,
 <div class="barra">
   <h2 style="margin:0 0 6px">Etichette QR dei ripiani — <span id="sede"></span></h2>
   <div class="mu">Una etichetta per prodotto + variante tenuto sul ripiano (a scorta e «a richiesta»). Foglio A4 da 24 etichette 70 × 37 mm (3 × 8).
-    Il QR contiene solo l'indirizzo dell'app e il codice: niente prezzi, niente fornitore, niente sede.</div>
+    Il QR contiene solo l'indirizzo dell'app e il codice: niente prezzi, niente fornitore, niente sede. I codici del laboratorio iniziano con L.</div>
   <label class="mu" style="display:block;margin-top:10px">Indirizzo dell'app scritto nei QR</label>
   <input type="url" id="base">
   <label class="mu" style="display:inline-flex;gap:6px;margin-top:8px"><input type="checkbox" id="solo"> solo i prodotti «a scorta»</label>
@@ -39,14 +39,10 @@ body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.35 -apple-system,
 'use strict';
 const breve = p => p.split(' — ')[0].replace(/\s*\((?:oggi|tipo)[^)]*\)/i, '');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-// stessa configurazione dell'app (localStorage mg_cfg = {api, sede, token, chi}); in locale, senza configurazione, si usa il server locale /api/
-const LOCALE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-let CFG = {}; try { CFG = JSON.parse(localStorage.getItem('mg_cfg')) || {}; } catch (e) {}
-let sedeLocale = '';      // solo in locale: la sede di sviluppo la dice il server locale (/api/sede)
-if (LOCALE) { try { const x = new XMLHttpRequest(); x.open('GET', '/api/sede', false); x.send(); if (x.status === 200) sedeLocale = JSON.parse(x.responseText).sede || ''; } catch (e) {} }
-const sede = (new URLSearchParams(location.search).get('sede') || CFG.sede || sedeLocale).toLowerCase();
+// Il catalogo è quello che l'app ha già nel telefono (localStorage mg_cat_<sede>): niente nuovo accesso. Sede: ?sede=castions oppure l'ultima scelta nell'app.
+const LS = k => { try { return JSON.parse(localStorage.getItem('mg_' + k)); } catch (e) { return null; } };
+const sede = (new URLSearchParams(location.search).get('sede') || LS('sede') || '').toLowerCase();
 const BASE_URL = new URLSearchParams(location.search).get('base');     // ?base=https://utente.github.io/app/ riempie l'indirizzo scritto nei QR
-const configurato = LOCALE || !!(CFG.api && CFG.sede && CFG.token);
 document.getElementById('sede').textContent = sede ? sede.charAt(0).toUpperCase() + sede.slice(1) : '—';
 const base = document.getElementById('base');
 base.value = BASE_URL || (location.origin + location.pathname.replace(/etichette\.html$/, ''));
@@ -68,12 +64,9 @@ function disegna() {
 base.oninput = disegna; document.getElementById('solo').onchange = disegna;
 const SOLO_SCORTA = new URLSearchParams(location.search).get('solo') === '1';     // ?solo=1 spunta «solo a scorta»
 if (SOLO_SCORTA) document.getElementById('solo').checked = true;
-const urlCatalogo = CFG.api
-  ? CFG.api + '?azione=catalogo&sede=' + encodeURIComponent(sede) + '&token=' + encodeURIComponent(CFG.token || '')
-  : '/api/catalogo?sede=' + encodeURIComponent(sede);
-if (!configurato || !sede) document.getElementById('info').textContent = 'Attiva prima il telefono dall\'app';
-else fetch(urlCatalogo).then(r => r.json()).then(c => { CAT = c.varianti; disegna(); })
-  .catch(() => { document.getElementById('info').textContent = 'Catalogo non raggiungibile'; });
+const c = sede ? LS('cat_' + sede) : null;
+if (!c || !c.varianti) document.getElementById('info').textContent = 'Apri prima l\'app, scegli la sede e aspetta il catalogo';
+else { CAT = c.varianti; disegna(); }
 </script>
 </body>
 </html>

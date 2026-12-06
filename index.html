@@ -46,125 +46,247 @@ h2{font-size:19px;margin:4px 0 10px}h3{font-size:16px;margin:14px 0 6px}
 .qn{width:64px;font-size:17px;padding:8px;border:1px solid var(--li);border-radius:10px;text-align:center;background:var(--card);color:var(--tx)}
 video{width:100%;border-radius:14px;background:#000;max-height:60vh;object-fit:cover}
 .chk{width:26px;height:26px}
+
+header{flex-wrap:wrap}header .sub{order:9;flex-basis:100%;display:flex;gap:8px;align-items:center}
+header button.ic{background:rgba(255,255,255,.18);border:0;color:inherit;border-radius:12px;padding:4px 9px;font-size:15px}
+.seg{display:inline-flex;border:1px solid rgba(255,255,255,.55);border-radius:10px;overflow:hidden}
+.seg button{background:transparent;border:0;color:inherit;padding:5px 12px;font-size:14px;font-weight:600}
+.seg button.on{background:#fff;color:var(--pr)}
+header select{font-size:15px;padding:5px 8px;border-radius:10px;border:0;background:#fff;color:#14212b;max-width:55vw}
+main.wide{max-width:1100px}
+.pan{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.pan[hidden]{display:none}
+.pan-in{background:var(--card);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+@media (min-width:700px){.pan{align-items:center}.pan-in{border-radius:16px}}
+label.f{display:block;margin:10px 0 3px;color:var(--mu);font-size:14px}
+select.f,textarea.f{width:100%;font-size:16px;padding:10px 12px;border:1px solid var(--li);border-radius:10px;background:var(--card);color:var(--tx)}
+.err{color:var(--ko);font-size:14px;margin:8px 0;min-height:1em}
+.row2{display:flex;gap:10px}.row2>*{flex:1}
+.btn.mini{display:inline-block;width:auto;padding:8px 14px;font-size:15px;border-radius:10px}
+.tw{overflow:auto;max-height:68vh;border:1px solid var(--li);border-radius:10px;background:var(--card)}
+table.g{border-collapse:collapse;font-size:14px;width:100%}
+table.g th,table.g td{padding:4px 6px;border-bottom:1px solid var(--li);text-align:left;white-space:nowrap}
+table.g thead th{position:sticky;top:0;background:var(--card);z-index:2}
+table.g td.nm{white-space:normal;min-width:220px;max-width:340px;position:sticky;left:0;background:var(--card);z-index:1}
+table.g input.gi{width:58px;padding:5px;font-size:15px;text-align:center;border:1px solid var(--li);border-radius:8px;background:var(--card);color:var(--tx)}
+table.g input.gi.mod{background:#fff4c2;border-color:#d9a400;color:#14212b}
+table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}.tabs a{padding:8px 14px;border-radius:12px;background:var(--card);color:var(--pr);text-decoration:none;font-weight:700;font-size:15px}.tabs a.on{background:var(--pr);color:var(--prt)}
+.sc{cursor:pointer}
+.ok2{color:var(--ok)}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><span class="sede" id="sede"></span><span id="sync">…</span></header>
+<header><b>Magazzino</b><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+  <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
-<nav id="nav">
-  <a href="#" data-r="home"><span>⌕</span>Cerca</a>
-  <a href="#scan" data-r="scan"><span>▣</span>Scansiona</a>
-  <a href="#lista" data-r="lista"><span>☰</span>Venerdì</a>
-  <a href="#giacenze" data-r="giacenze"><span>▦</span>Giacenze</a>
-</nav>
+<div class="pan" id="pan" hidden><div class="pan-in" id="panc"></div></div>
+<nav id="nav"></nav>
+<script src="config.js"></script>
 <script>
 'use strict';
 const T0 = performance.now();
-window.__t = {boot: null, azioni: [], sync: [], pull: []};
+window.__t = {boot: null, azioni: [], sync: [], pull: [], ver: [], gest: []};
 // ---------- stato locale (localStorage: lettura sincrona = apertura istantanea) ----------
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('mg_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem('mg_' + k, JSON.stringify(v)); } catch (e) {} }
+  set(k, v) { try { localStorage.setItem('mg_' + k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem('mg_' + k); } catch (e) {} }
 };
-// Configurazione del telefono (api, sede, token): niente valori predefiniti nel codice. Si inserisce una volta sola dalla schermata
-// «Attiva questo telefono» o da un link #attiva=<base64url di JSON {api,sede,token}>; il frammento viene tolto subito dall'indirizzo.
 const LOCALE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-function leggiAttivazione(h) {
-  try {
-    let b = h.slice(8).replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '=';
-    const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0))));
-    return validaCfg(j.api, j.sede, j.token) ? {api: String(j.api).trim(), sede: String(j.sede).trim().toLowerCase(), token: String(j.token).trim()} : null;
-  } catch (e) { return null; }
-}
-function validaCfg(api, sede, token) {
-  api = String(api || '').trim(); sede = String(sede || '').trim(); token = String(token || '').trim();
-  return /^https:\/\/\S+$/i.test(api) && /^[a-z0-9_-]{2,40}$/i.test(sede) && token.length >= 4;
-}
-function gestisciAttiva() {
-  if (!location.hash.startsWith('#attiva=')) return false;
-  const a = leggiAttivazione(location.hash);
-  history.replaceState(null, '', location.pathname + location.search);      // il codice non resta nella cronologia
-  if (a) { const v = LS.get('cfg', {}); LS.set('cfg', Object.assign({chi: ''}, v, a)); if (v.sede !== a.sede) ['cat', 'base', 'seq', 'coda', 'recenti'].forEach(k => localStorage.removeItem('mg_' + k)); }
-  return true;
-}
-gestisciAttiva();
-window.addEventListener('hashchange', () => { if (gestisciAttiva()) location.reload(); });   // link aperto con l'app già aperta
-const CFG = Object.assign({api: '', sede: '', token: '', chi: ''}, LS.get('cfg', {}));
-if (LOCALE && !CFG.sede) {          // solo ramo locale: la sede di sviluppo la dice il server locale (/api/sede)
-  try { const x = new XMLHttpRequest(); x.open('GET', '/api/sede', false); x.send(); if (x.status === 200) CFG.sede = JSON.parse(x.responseText).sede || ''; } catch (e) {}
-}
-const attivo = () => LOCALE ? !!CFG.sede : !!(CFG.api && CFG.sede && CFG.token);
-let CAT = LS.get('cat', null), IDX = {};
-let BASE = LS.get('base', {}), SEQ = LS.get('seq', 0);
-let CODA = LS.get('coda', []);           // movimenti non ancora confermati dal server
-let RECENTI = LS.get('recenti', []);
-let inVolo = false, ritardo = 0, ultimoErr = '';
+// L'indirizzo del server non sta nel repository pubblico: arriva una volta con il link di attivazione (#api=...) e resta nel telefono.
+if (location.hash.startsWith('#api=')) { try { const u = decodeURIComponent(location.hash.slice(5)); if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) LS.set('api', u); } catch (e) {} history.replaceState(null, '', location.pathname + location.search); }
+const API = CONFIG.API || LS.get('api', '');
+let SESS = LS.get('sess', null);          // {email, nome, ruolo, gestione, sedi:[{id,nome,area}], versione}
+let TOK = LS.get('tok', null);            // {t, exp}  (in locale t = «prova:<email>»)
+let VER = LS.get('ver', 0);               // versione del catalogo che il telefono ha
+let SEDE = LS.get('sede', null);
+let CAT = null, IDX = {}, BASE = {}, SEQ = 0, RECENTI = [];
+let CODA = LS.get('coda', []);            // movimenti non ancora confermati dal server (ognuno porta la sua sede)
+let inVolo = false, ritardo = 0, ultimoErr = '', erroreLogin = '';
+const VERSIONE_MS = LS.get('versione_ms', 300000);     // controllo versione del catalogo: ogni 5 minuti
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const breve = p => p.split(' — ')[0].replace(/\s*\((?:oggi|tipo)[^)]*\)/i, '');
+const M = () => document.getElementById('main');
+const aScaffale = x => x.k === 'a scorta' || x.k === 'a richiesta';
+const sedeObj = () => SESS ? SESS.sedi.find(s => s.id === SEDE) : null;
+const maiusc = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
 function indicizza() { IDX = {}; (CAT ? CAT.varianti : []).forEach(x => { IDX[x.id] = x; x._q = norm(x.id + ' ' + x.p + ' ' + x.v); }); }
-function norm(s) { return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
+function caricaSedeLocale() {              // catalogo, giacenze e recenti della sede scelta, dal telefono
+  CAT = SEDE ? LS.get('cat_' + SEDE, null) : null;
+  BASE = SEDE ? LS.get('base_' + SEDE, {}) : {}; SEQ = SEDE ? LS.get('seq_' + SEDE, 0) : 0; RECENTI = SEDE ? LS.get('recenti_' + SEDE, []) : [];
+  indicizza();
+}
 function giac(id) {
   let g = BASE[id] || 0;
-  for (const m of CODA) if (m.id === id) g = m.tipo === 'C' ? m.q : g + (m.tipo === 'E' ? m.q : -m.q);
+  for (const m of CODA) if (m.sede === SEDE && m.id === id) g = m.tipo === 'C' ? m.q : g + (m.tipo === 'E' ? m.q : -m.q);
   return g;
 }
-const breve = p => p.split(' — ')[0].replace(/\s*\((?:oggi|tipo)[^)]*\)/i, '');
-const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-const aScaffale = x => x.k === 'a scorta' || x.k === 'a richiesta';
 function statoVar(x, g) {
   if (!aScaffale(x)) return '<span class="bad">non a scorta</span>';
   if (g < 0) return '<span class="bad ko">da contare</span>';
   if (g <= +x.s) return '<span class="bad ko">sotto soglia</span>';
   return '<span class="bad ok">ok</span>';
 }
-// ---------- rete ----------
-function url(azione, q) {
-  const s = 'sede=' + encodeURIComponent(CFG.sede) + (q || '');
-  if (CFG.api) return CFG.api + '?azione=' + azione + '&' + s + '&token=' + encodeURIComponent(CFG.token);
-  if (!LOCALE) throw new Error('da attivare');
-  return '/api/' + azione + '?' + s;
+// ---------- accesso: Google in produzione, elenco simulato in locale ----------
+function jwt(t) { try { return JSON.parse(decodeURIComponent(escape(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) { return null; } }
+function impostaToken(t) {
+  const p = LOCALE && t.startsWith('prova:') ? {exp: 9999999999} : jwt(t);
+  if (!p) return false;
+  TOK = {t, exp: p.exp}; LS.set('tok', TOK); return true;
 }
-async function post(azione, corpo) {
-  if (!CFG.api && !LOCALE) throw new Error('da attivare');
-  corpo.sede = CFG.sede; corpo.azione = azione; corpo.token = CFG.token;
-  const r = await fetch(CFG.api ? url(azione) : '/api/' + azione, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(corpo)});
+const tokenValido = () => TOK && (LOCALE || TOK.exp > Date.now() / 1000 + 60) ? TOK.t : null;
+let gisPronto = null, attesaToken = null;
+function caricaGis() {
+  if (gisPronto) return gisPronto;
+  gisPronto = new Promise((ok, ko) => {
+    if (!CONFIG.OAUTH_CLIENT_ID) return ko(new Error('manca l\'ID client'));
+    const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+    s.onload = () => { google.accounts.id.initialize({client_id: CONFIG.OAUTH_CLIENT_ID, callback: onCredenziale, auto_select: true, cancel_on_tap_outside: false, hd: 'serenissimacliniche.it'}); ok(); };
+    s.onerror = () => { gisPronto = null; ko(new Error('offline')); };
+    document.head.appendChild(s);
+  });
+  return gisPronto;
+}
+function onCredenziale(r) {
+  if (!impostaToken(r.credential)) return;
+  if (attesaToken) { attesaToken(r.credential); attesaToken = null; }
+  if (!SESS || ultimoErr === 'accesso' || location.hash === '#login') { ultimoErr = ''; avviaSessione(); }
+}
+async function rinnovaGoogle() {          // rinnovo silenzioso del gettone (dura 1 ora): niente nuovo accesso se Google ricorda l'utente
+  try { await caricaGis(); } catch (e) { return null; }
+  return new Promise(res => { attesaToken = res; try { google.accounts.id.prompt(); } catch (e) { res(null); } setTimeout(() => { if (attesaToken === res) attesaToken = null; res(null); }, 8000); });
+}
+async function ottieniToken() {
+  let t = tokenValido();
+  if (!t && !LOCALE) t = await rinnovaGoogle();
+  if (!t) throw Object.assign(new Error('Accesso scaduto'), {codice: 'non_autorizzato'});
+  return t;
+}
+function accessoScaduto() { ultimoErr = 'accesso'; mostraSync(); }
+async function api(azione, q, corpo) {
+  if (!LOCALE && !API) throw new Error('App non configurata');
+  const tok = await ottieniToken();
+  let r;
+  if (corpo) {
+    r = await fetch(API || '/api/' + azione, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(Object.assign({}, corpo, {azione, token: tok}))});
+  } else {
+    const qs = new URLSearchParams(Object.assign({}, q || {}, {token: tok})).toString();
+    r = await fetch(API ? API + '?azione=' + azione + '&' + qs : '/api/' + azione + '?' + qs);
+  }
   if (!r.ok) throw new Error('HTTP ' + r.status);
-  return r.json();
+  const j = await r.json();
+  if (j.errore) { if (j.codice === 'non_autorizzato') { TOK = null; LS.del('tok'); } throw Object.assign(new Error(j.errore), {codice: j.codice}); }
+  return j;
 }
+async function avviaSessione() {         // dopo l'accesso: chi sei, quali sedi, versione del catalogo
+  try {
+    const s = await api('sessione');
+    SESS = s; VER = s.versione; LS.set('sess', s); LS.set('ver', VER); erroreLogin = '';
+    if (!SESS.sedi.some(x => x.id === SEDE)) SEDE = SESS.sedi.length === 1 ? SESS.sedi[0].id : null;
+    if (SEDE) { LS.set('sede', SEDE); caricaSedeLocale(); }
+    if (location.hash === '#login') history.replaceState(null, '', location.pathname + location.search);
+    aggiornaTesta(); render(); pull(); flush();
+  } catch (e) { erroreLogin = e.codice === 'non_autorizzato' ? e.message : 'Server non raggiungibile: controlla la rete'; SESS = e.codice === 'non_autorizzato' ? null : SESS; if (e.codice === 'non_autorizzato') LS.del('sess'); aggiornaTesta(); render(); }
+}
+function esci() {
+  const n = CODA.length;
+  if (!confirm('Uscire da questo telefono?' + (n ? '\n\nATTENZIONE: ' + n + ' movimenti non ancora inviati andranno persi.' : ''))) return;
+  Object.keys(localStorage).filter(k => k.startsWith('mg_') && k !== 'mg_versione_ms' && k !== 'mg_api').forEach(k => localStorage.removeItem(k));
+  try { if (window.google && google.accounts) google.accounts.id.disableAutoSelect(); } catch (e) {}
+  location.replace(location.pathname + location.search);
+}
+// ---------- sedi, aree, intestazione ----------
+const aree = () => SESS ? [...new Set(SESS.sedi.map(s => s.area))] : [];
+function scegliSede(id) {
+  if (!SESS || !SESS.sedi.some(s => s.id === id)) return;
+  SEDE = id; LS.set('sede', id); const o = sedeObj(); LS.set('sede_' + o.area, id);
+  caricaSedeLocale(); aggiornaTesta(); render(); pull(); mostraSync();
+}
+function scegliArea(a) {
+  const ultima = LS.get('sede_' + a, null), lst = SESS.sedi.filter(s => s.area === a);
+  scegliSede((lst.find(s => s.id === ultima) || lst[0]).id);
+}
+const nomeArea = a => a === 'laboratorio' ? 'Laboratorio' : 'Cliniche';
+function aggiornaTesta() {
+  const sub = document.getElementById('sub'), nav = document.getElementById('nav');
+  if (!SESS) { sub.innerHTML = ''; nav.innerHTML = ''; document.getElementById('utente').style.display = 'none'; return; }
+  document.getElementById('utente').style.display = '';
+  const o = sedeObj(), ar = aree(); let h = '';
+  if (ar.length > 1) h += '<span class="seg">' + ar.map(a => `<button data-area="${a}" class="${o && o.area === a ? 'on' : ''}">${nomeArea(a)}</button>`).join('') + '</span>';
+  if (o) {
+    const lst = SESS.sedi.filter(s => s.area === o.area);
+    h += lst.length > 1 ? `<select id="selSede" aria-label="Sede">${lst.map(s => `<option value="${s.id}" ${s.id === SEDE ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}</select>` : `<b>${esc(o.nome)}</b>`;
+  }
+  sub.innerHTML = h;
+  sub.querySelectorAll('[data-area]').forEach(b => b.onclick = () => scegliArea(b.dataset.area));
+  const sel = document.getElementById('selSede'); if (sel) sel.onchange = () => scegliSede(sel.value);
+  nav.innerHTML = `<a href="#" data-r="home"><span>⌕</span>Cerca</a><a href="#scan" data-r="scan"><span>▣</span>Scansiona</a><a href="#lista" data-r="lista"><span>☰</span>Venerdì</a><a href="#giacenze" data-r="giacenze"><span>▦</span>Giacenze</a>` +
+    (SESS.gestione ? '<a href="#g" data-r="g"><span>⚙</span>Gestione</a>' : '');
+}
+// ---------- rete: giacenze, catalogo, versione ----------
 async function flush() {
-  if (!attivo()) return;
+  if (!SESS || !TOK) return;
   if (inVolo || !CODA.length) return mostraSync();
   inVolo = true; mostraSync();
-  const lotto = CODA.slice(), t = performance.now();
+  const sede = CODA[0].sede, lotto = CODA.filter(m => m.sede === sede), t = performance.now();
   try {
-    const r = await post('movimenti', {movimenti: lotto.map(({uid, t, id, tipo, q, chi}) => ({uid, t, id, tipo, q, chi}))});
+    const r = await api('movimenti', null, {sede, movimenti: lotto.map(({uid, t, id, tipo, q}) => ({uid, t, id, tipo, q}))});
     const fatti = new Set(lotto.map(m => m.uid));
-    CODA = CODA.filter(m => !fatti.has(m.uid));
-    BASE = r.giacenze; SEQ = r.seq; ritardo = 0; ultimoErr = '';
-    LS.set('coda', CODA); LS.set('base', BASE); LS.set('seq', SEQ);
+    CODA = CODA.filter(m => !fatti.has(m.uid)); LS.set('coda', CODA);
+    LS.set('base_' + sede, r.giacenze); LS.set('seq_' + sede, r.seq);
+    if (sede === SEDE) { BASE = r.giacenze; SEQ = r.seq; }
+    ritardo = 0; ultimoErr = '';
     window.__t.sync.push(Math.round(performance.now() - t));
     aggiornaNumeri();
   } catch (e) {
-    ultimoErr = e.message; ritardo = Math.min(30000, ritardo ? ritardo * 2 : 2000);
-    setTimeout(flush, ritardo);
-  } finally { inVolo = false; mostraSync(); if (CODA.length && !ritardo) setTimeout(flush, 0); }
+    if (e.codice === 'non_autorizzato') { accessoScaduto(); }
+    else if (e.codice === 'vietato') { const n = lotto.length; CODA = CODA.filter(m => m.sede !== sede); LS.set('coda', CODA); toast(n + ' movimenti di una sede non più consentita sono stati scartati', true); }
+    else { ultimoErr = e.message; ritardo = Math.min(30000, ritardo ? ritardo * 2 : 2000); setTimeout(flush, ritardo); }
+  } finally { inVolo = false; mostraSync(); if (CODA.length && !ritardo && ultimoErr !== 'accesso') setTimeout(flush, 0); }
 }
 async function pull() {
-  if (!attivo()) return;
+  if (!SESS || !TOK || !SEDE) return;
+  const sede = SEDE, t = performance.now();
+  try {
+    const [c, s] = await Promise.all([CAT ? null : api('catalogo', {sede}), api('stato', {sede})]);
+    window.__t.pull.push(Math.round(performance.now() - t));
+    if (sede !== SEDE) return;                                   // nel frattempo si è cambiata sede
+    if (c && c.varianti) { CAT = c; LS.set('cat_' + sede, c); indicizza(); if (!location.hash.startsWith('#g')) render(); }
+    if (s && !inVolo && s.seq >= SEQ) { BASE = s.giacenze; SEQ = s.seq; LS.set('base_' + sede, BASE); LS.set('seq_' + sede, SEQ); aggiornaNumeri(); }
+    ultimoErr = '';
+  } catch (e) { if (e.codice === 'non_autorizzato') accessoScaduto(); else if (e.codice === 'vietato') { await aggiornaDati(); } else ultimoErr = 'offline'; }
+  mostraSync();
+}
+/** Controllo versione del catalogo (apertura, ogni 5 minuti, ritorno nell'app): ricarica solo se è cambiata. */
+async function controllaVersione() {
+  if (!SESS || !TOK) return;
   const t = performance.now();
   try {
-    const [c, s] = await Promise.all([
-      fetch(url('catalogo')).then(r => r.ok ? r.json() : null),
-      fetch(url('stato')).then(r => r.ok ? r.json() : null)]);
-    window.__t.pull.push(Math.round(performance.now() - t));
-    if (c && c.varianti && JSON.stringify(c) !== JSON.stringify(CAT)) { CAT = c; LS.set('cat', CAT); indicizza(); render(); }
-    if (s && !inVolo && s.seq >= SEQ) { BASE = s.giacenze; SEQ = s.seq; LS.set('base', BASE); LS.set('seq', SEQ); aggiornaNumeri(); }
-    ultimoErr = '';
-  } catch (e) { ultimoErr = 'offline'; }
-  mostraSync();
+    const r = await api('versione');
+    window.__t.ver.push(Math.round(performance.now() - t));
+    if (r.versione !== VER) await aggiornaDati();
+  } catch (e) { if (e.codice === 'non_autorizzato') accessoScaduto(); }
+}
+let datiNuovi = false;
+async function aggiornaDati() {
+  const s = await api('sessione');
+  SESS = s; VER = s.versione; LS.set('sess', s); LS.set('ver', VER);
+  if (!SESS.sedi.some(x => x.id === SEDE)) { SEDE = SESS.sedi.length === 1 ? SESS.sedi[0].id : null; LS.set('sede', SEDE); caricaSedeLocale(); }
+  if (SEDE) {
+    const c = await api('catalogo', {sede: SEDE});
+    CAT = c; LS.set('cat_' + SEDE, c); indicizza();
+  }
+  aggiornaTesta();
+  if (location.hash.startsWith('#g')) { datiNuovi = true; const b = document.getElementById('avviso'); if (b) b.hidden = false; }
+  else render();
 }
 function mostraSync() {
   const el = document.getElementById('sync');
-  if (!attivo()) { el.textContent = 'da attivare'; return; }
+  if (!SESS) { el.textContent = ''; return; }
+  if (ultimoErr === 'accesso') { el.textContent = '⚠ Accedi'; return; }
   el.textContent = CODA.length ? (ultimoErr ? '⚠ ' + CODA.length + ' in attesa' : '↻ ' + CODA.length + ' in invio') : (ultimoErr ? '⚠ offline' : '✓ salvato');
 }
 // ---------- movimenti (aggiornamento ottimistico: la schermata cambia subito, l'invio va in sottofondo) ----------
@@ -172,9 +294,9 @@ let ultimo = null, tToast = 0;
 function movimento(id, tipo, q) {
   const t0 = performance.now();
   const prima = giac(id);
-  const m = {uid: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()), t: new Date().toISOString(), id, tipo, q, chi: CFG.chi, prima};
+  const m = {uid: (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()), t: new Date().toISOString(), sede: SEDE, id, tipo, q, prima};
   CODA.push(m); LS.set('coda', CODA); mostraSync();
-  RECENTI = [id].concat(RECENTI.filter(x => x !== id)).slice(0, 8); LS.set('recenti', RECENTI);
+  RECENTI = [id].concat(RECENTI.filter(x => x !== id)).slice(0, 8); LS.set('recenti_' + SEDE, RECENTI);
   aggiornaNumeri();
   window.__t.azioni.push(+(performance.now() - t0).toFixed(1));
   ultimo = m;
@@ -195,7 +317,7 @@ function toast(msg, senzaAnnulla) {
   document.getElementById('tmsg').innerHTML = msg;
   document.getElementById('tundo').style.display = senzaAnnulla ? 'none' : '';
   el.style.display = 'flex'; clearTimeout(tToast);
-  tToast = setTimeout(() => { el.style.display = 'none'; ultimo = null; }, senzaAnnulla ? 1500 : 6000);
+  tToast = setTimeout(() => { el.style.display = 'none'; ultimo = null; }, senzaAnnulla ? 1800 : 6000);
 }
 function aggiornaNumeri() {
   document.querySelectorAll('[data-g]').forEach(el => { el.textContent = giac(el.dataset.g); });
@@ -204,13 +326,12 @@ function aggiornaNumeri() {
 // ---------- calendario: ogni venerdì c'è una revisione; completa il 1° e il 3° del mese, negli altri solo i prodotti a controllo settimanale ----------
 function prossimaRevisione(oggi) {
   const d = new Date(oggi.getFullYear(), oggi.getMonth(), oggi.getDate());
-  d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7));          // oggi, se è venerdì; altrimenti il prossimo
-  const n = Math.ceil(d.getDate() / 7);                          // 1°, 2°, 3°, 4° o 5° venerdì del mese
+  d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7));
+  const n = Math.ceil(d.getDate() / 7);
   return {d, n, completa: n === 1 || n === 3};
 }
 const fmt = d => d.toLocaleDateString('it-IT', {weekday: 'short', day: '2-digit', month: '2-digit'});
-// ---------- viste ----------
-const M = () => document.getElementById('main');
+// ---------- viste di tutti i giorni (come la v1, sulla sede scelta) ----------
 function rigaVar(x) {
   const g = giac(x.id);
   return `<a class="riga" href="#v/${x.id}"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.id)}</div></div><span data-st="${x.id}">${statoVar(x, g)}</span><span class="g" data-g="${x.id}">${g}</span></a>`;
@@ -232,7 +353,7 @@ function cerca(s) {
 let nArrivo = 1;
 function vVar(id) {
   const x = IDX[id];
-  if (!x) { M().innerHTML = `<div class="card"><h2>Codice ${esc(id)} non trovato</h2><p class="mu">Il catalogo del telefono potrebbe essere vecchio: riprova tra un momento.</p></div>`; return; }
+  if (!x) { M().innerHTML = `<div class="card"><h2>Codice ${esc(id)} non trovato</h2><p class="mu">Non è nel catalogo di <b>${esc((sedeObj() || {}).nome || '')}</b>: controlla la sede scelta in alto${SESS.sedi.length > 1 ? '' : ''}, oppure il catalogo del telefono è vecchio: riprova tra un momento.</p></div>`; return; }
   nArrivo = 1;
   const g = giac(id);
   M().innerHTML = `<div class="card"><div class="mu">${esc(x.id)}</div><h2 style="margin:2px 0 2px">${esc(breve(x.p))}</h2>
@@ -278,13 +399,13 @@ function vLista() {
     quantita: parseInt(QMOD[r.x.id] != null ? QMOD[r.x.id] : r.q, 10) || 0, controllato: !!SPUNTE[r.x.id]})).filter(r => r.quantita > 0);
   if (!righe.length) return;
   document.getElementById('bCopia').onclick = async () => {
-    const txt = 'Ordine ' + CFG.sede + ' ' + fmt(rev.d) + '\n' + raccogli().map(r => `${r.quantita} x ${r.prodotto} — ${r.variante} (${r.confezione}) [${r.id}]`).join('\n');
+    const txt = 'Ordine ' + ((sedeObj() || {}).nome || SEDE) + ' ' + fmt(rev.d) + '\n' + raccogli().map(r => `${r.quantita} x ${r.prodotto} — ${r.variante} (${r.confezione}) [${r.id}]`).join('\n');
     try { await navigator.clipboard.writeText(txt); toast('Lista copiata', true); } catch (e) { prompt('Copia la lista:', txt); }
   };
   document.getElementById('bSalva').onclick = async () => {
     const rr = raccogli(), nc = rr.filter(r => !r.controllato).length;
     if (nc && !confirm(nc + ' voci non spuntate. Salvare comunque?')) return;
-    try { await post('revisione', {data: new Date().toISOString(), revisione: [rev.d.getFullYear(), String(rev.d.getMonth() + 1).padStart(2, '0'), String(rev.d.getDate()).padStart(2, '0')].join('-'), chi: CFG.chi, righe: rr}); toast('Revisione salvata', true); }
+    try { await api('revisione', null, {sede: SEDE, revisione: [rev.d.getFullYear(), String(rev.d.getMonth() + 1).padStart(2, '0'), String(rev.d.getDate()).padStart(2, '0')].join('-'), righe: rr}); toast('Revisione salvata', true); }
     catch (e) { toast('Senza rete: riprova tra poco', true); }
   };
 }
@@ -329,77 +450,318 @@ async function vScan() {
   } catch (e) { sm.textContent = 'Fotocamera non disponibile: ' + e.message; }
 }
 function ferma() { if (flusso) { flusso.getTracks().forEach(t => t.stop()); flusso = null; } }
-function idDaCodice(s) { const m = /(?:#v\/)?(P\d{4}-[A-Z0-9-]+)/i.exec(s || ''); return m ? m[1].toUpperCase() : null; }
-function vAttiva() {
-  M().innerHTML = `<form class="card" onsubmit="return false"><h2>Attiva questo telefono</h2>
-   <p class="mu">Si fa una volta sola. Servono i tre dati che ti ha dato il responsabile.</p>
-   <label class="mu">Indirizzo del server della sede</label><input type="url" id="a_api" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…">
-   <label class="mu">Sede</label><input type="text" id="a_sede" autocomplete="off" autocapitalize="off" spellcheck="false">
-   <label class="mu">Codice della sede</label><input type="password" id="a_tok" autocomplete="off" autocapitalize="off" spellcheck="false">
-   <p class="mu" id="a_msg"></p>
-   <button type="button" class="btn pic" id="a_ok">Attiva</button></form>`;
-  document.getElementById('a_ok').onclick = async () => {
-    const api = document.getElementById('a_api').value.trim(), sede = document.getElementById('a_sede').value.trim().toLowerCase(), token = document.getElementById('a_tok').value.trim();
-    const msg = document.getElementById('a_msg');
-    if (!validaCfg(api, sede, token)) { msg.textContent = 'Controlla i tre campi: l\'indirizzo deve iniziare con https://'; return; }
-    msg.textContent = 'Controllo e scarico il catalogo…';
-    const prova = Object.assign({}, CFG, {api, sede, token});
+function idDaCodice(s) { const m = /(?:#v\/)?([PL]\d{4}-[A-Z0-9-]+)/i.exec(s || ''); return m ? m[1].toUpperCase() : null; }
+// ---------- accesso e scelta sede ----------
+async function vLogin() {
+  M().className = '';
+  M().innerHTML = `<div class="card"><h2>Magazzino Serenissima</h2><p class="mu">Entra con il tuo account aziendale (@serenissimacliniche.it).</p>
+    <div class="err">${esc(erroreLogin)}</div><div id="lg"></div></div>`;
+  const lg = document.getElementById('lg');
+  if (LOCALE) {
+    lg.innerHTML = '<p class="mu"><b>Prova in locale</b>: accesso simulato, senza Google. Scegli chi sei.</p><div id="el">Carico…</div>';
     try {
-      const r = await fetch(prova.api + '?azione=catalogo&sede=' + encodeURIComponent(sede) + '&token=' + encodeURIComponent(token));
-      const c = r.ok ? await r.json() : null;
-      if (!c || !c.varianti) { msg.textContent = 'Indirizzo, sede o codice non validi.'; return; }
-      if (CFG.sede !== sede) ['cat', 'base', 'seq', 'coda', 'recenti'].forEach(k => localStorage.removeItem('mg_' + k));
-      Object.assign(CFG, prova); LS.set('cfg', CFG);
-      CAT = c; LS.set('cat', CAT); BASE = LS.get('base', {}); SEQ = LS.get('seq', 0); CODA = LS.get('coda', []); RECENTI = LS.get('recenti', []);
-      indicizza(); aggiornaTesta(); render(); pull(); flush();      // si torna alla vista richiesta (#v/ID, ecc.)
-    } catch (e) { msg.textContent = 'Server non raggiungibile: controlla l\'indirizzo e la rete.'; }
+      const r = await (await fetch('/api/accessi_prova')).json();
+      document.getElementById('el').innerHTML = r.accessi.map(a => `<button class="btn pic sec" style="display:block;width:100%;margin:6px 0;text-align:left" data-e="${esc(a.email)}">${esc(a.email.split('@')[0])} <span class="mu">· ${esc(a.ruolo)}</span></button>`).join('');
+      document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { impostaToken('prova:' + b.dataset.e); erroreLogin = ''; avviaSessione(); });
+    } catch (e) { document.getElementById('el').textContent = 'Server locale non raggiungibile'; }
+    return;
+  }
+  if (!API || !CONFIG.OAUTH_CLIENT_ID) { lg.innerHTML = API ? '<p class="mu">L\'accesso con Google non è ancora attivo (manca l\'ID client in config.js).</p>' : '<p class="mu">Per attivare l\'app su questo telefono apri, una sola volta, il <b>link di attivazione</b> che ti ha dato l\'amministrazione.</p>'; return; }
+  try {
+    await caricaGis();
+    google.accounts.id.renderButton(lg, {theme: 'filled_blue', size: 'large', text: 'signin_with', locale: 'it', width: 280});
+  } catch (e) { lg.innerHTML = '<p class="mu">Serve la rete per accedere con Google.</p>'; }
+}
+function vScegliSede() {
+  M().className = '';
+  const ar = aree();
+  M().innerHTML = `<div class="card"><h2>Scegli la sede</h2>${ar.map(a => `<h3>${nomeArea(a)}</h3>` + SESS.sedi.filter(s => s.area === a).map(s => `<button class="btn sec" style="margin:6px 0" data-s="${s.id}">${esc(s.nome)}</button>`).join('')).join('')}</div>`;
+  M().querySelectorAll('[data-s]').forEach(b => b.onclick = () => scegliSede(b.dataset.s));
+}
+function vAccount() {
+  M().className = '';
+  M().innerHTML = `<div class="card"><h2>Il tuo account</h2><p><b>${esc(SESS.nome)}</b><br><span class="mu">${esc(SESS.email)} · ruolo: ${esc(SESS.ruolo)}</span></p>
+    <p class="mu">Sedi: ${SESS.sedi.map(s => esc(s.nome)).join(', ')}<br>Movimenti in attesa di invio: ${CODA.length}</p>
+    <button class="btn pic" id="ric">Ricarica i dati</button> <button class="btn pic sec" id="usc">Esci</button>
+    <p class="mu"><b>iPhone:</b> usa l'app da Safari (non dall'icona sulla schermata Home), perché la fotocamera apre i QR in Safari.</p></div>`;
+  document.getElementById('usc').onclick = esci;
+  document.getElementById('ric').onclick = async () => { try { await aggiornaDati(); await pull(); toast('Dati aggiornati', true); } catch (e) { toast('Senza rete', true); } };
+}
+// ---------- Gestione (solo amministrazione) ----------
+const pan = document.getElementById('pan'), panc = document.getElementById('panc');
+function apriPan(html) { panc.innerHTML = html; pan.hidden = false; }
+function chiudiPan() { pan.hidden = true; panc.innerHTML = ''; }
+pan.addEventListener('mousedown', e => { if (e.target === pan) chiudiPan(); });
+const campo = (id, et, v, tipo) => `<label class="f" for="${id}">${et}</label><input id="${id}" type="${tipo || 'text'}" value="${esc(v)}" autocomplete="off" ${tipo === 'email' ? 'autocapitalize="off" spellcheck="false"' : ''}>`;
+const val = id => document.getElementById(id).value;
+const erroreGest = e => (e.codice === 'non_autorizzato' ? 'Accesso scaduto: rientra' : e.message);
+const gTabs = [['prodotti', 'Prodotti'], ['scorte', 'Scorte'], ['sedi', 'Sedi'], ['accessi', 'Accessi'], ['storico', 'Storico']];
+function cornice(attiva, corpo) {
+  M().className = 'wide';
+  M().innerHTML = `<div class="tabs">${gTabs.map(([k, n]) => `<a href="#g/${k}" class="${k === attiva ? 'on' : ''}">${n}</a>`).join('')}</div>
+    <div class="card" id="avviso" hidden>Un altro utente ha cambiato i dati. <a href="javascript:ricarica()">Ricarica questa pagina</a></div>${corpo}`;
+  if (datiNuovi) document.getElementById('avviso').hidden = false;
+}
+function ricarica() { datiNuovi = false; render(); }
+async function dopoSalvataggio(r) {      // il server ha alzato la versione: il telefono rilegge sessione e catalogo, senza aspettare i 5 minuti
+  if (r && r.versione) { VER = r.versione; LS.set('ver', VER); }
+  try { const s = await api('sessione'); SESS = s; LS.set('sess', s); if (SEDE) { const c = await api('catalogo', {sede: SEDE}); CAT = c; LS.set('cat_' + SEDE, c); indicizza(); } aggiornaTesta(); } catch (e) {}
+}
+function vGestione(h) {
+  const sez = h.split('/')[1] || '';
+  if (!sez) {
+    cornice('', `<div class="card"><h2>Gestione</h2><p class="mu">Prodotti, scorte minime e massime, sedi e accessi si cambiano qui. Ogni modifica va nello Storico e arriva ai telefoni entro 5 minuti.</p>
+      <p><a class="btn mini" href="#g/prodotti">Prodotti</a> <a class="btn mini" href="#g/scorte">Scorte</a> <a class="btn mini" href="#g/sedi">Sedi</a> <a class="btn mini" href="#g/accessi">Accessi</a> <a class="btn mini" href="#g/storico">Storico</a></p></div>`);
+    return;
+  }
+  ({prodotti: gProdotti, scorte: gScorte, sedi: gSedi, accessi: gAccessi, storico: gStorico}[sez] || (() => {}))();
+}
+// --- Prodotti ---
+let GP = [], gpF = {q: '', area: '', tutti: false};
+async function gProdotti() {
+  cornice('prodotti', '<div class="card">Carico…</div>');
+  const t = performance.now();
+  try { GP = (await api('g_prodotti')).prodotti; } catch (e) { M().insertAdjacentHTML('beforeend', `<div class="err">${esc(erroreGest(e))}</div>`); return; }
+  window.__t.gest.push(['prodotti', Math.round(performance.now() - t)]);
+  disegnaGP();
+}
+function disegnaGP() {
+  const t = norm(gpF.q).split(/\s+/).filter(Boolean);
+  const l = GP.filter(p => (gpF.tutti || p.attivo === 'sì') && (!gpF.area || p.area === gpF.area) && t.every(w => norm(p.codice + ' ' + p.nome_generico + ' ' + p.prodotto_attuale + ' ' + p.variante).includes(w)));
+  cornice('prodotti', `<div class="card"><div class="row2"><input id="gq" type="search" placeholder="Cerca prodotto, variante, codice…" value="${esc(gpF.q)}">
+      <select class="f" id="ga" style="margin:0"><option value="">Tutte le aree</option><option value="clinica">Cliniche</option><option value="laboratorio">Laboratorio</option><option value="entrambe">Entrambe</option></select></div>
+    <label class="mu" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="gt" ${gpF.tutti ? 'checked' : ''}> Mostra anche i prodotti non più in uso</label>
+    <p><button class="btn mini" id="gadd">+ Aggiungi prodotto</button> <span class="mu">${l.length} di ${GP.length}</span></p></div>
+    <div class="card" id="gl">${l.slice(0, 80).map(p => `<div class="riga sc" data-c="${esc(p.codice)}"><div class="t"><div class="n">${esc(p.prodotto_attuale || p.nome_generico)}</div><div class="mu">${esc(p.variante)} · ${esc(p.confezione)} · ${esc(p.codice)}</div></div>${p.attivo !== 'sì' ? '<span class="bad ko">non in uso</span>' : ''}<span class="bad">${esc(p.area)}</span></div>`).join('') || '<div class="mu">Nessun prodotto</div>'}${l.length > 80 ? `<div class="mu">… altri ${l.length - 80}: restringi la ricerca</div>` : ''}</div>`);
+  document.getElementById('ga').value = gpF.area;
+  const q = document.getElementById('gq');
+  q.oninput = () => { gpF.q = q.value; clearTimeout(q._t); q._t = setTimeout(() => { disegnaGP(); const n = document.getElementById('gq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 150); };
+  document.getElementById('ga').onchange = e => { gpF.area = e.target.value; disegnaGP(); };
+  document.getElementById('gt').onchange = e => { gpF.tutti = e.target.checked; disegnaGP(); };
+  document.getElementById('gadd').onclick = () => formProdotto(null);
+  M().querySelectorAll('[data-c]').forEach(r => r.onclick = () => formProdotto(GP.find(p => p.codice === r.dataset.c)));
+}
+function formProdotto(p, daBase) {
+  const nuovo = !p || daBase, b = daBase || p || {};
+  apriPan(`<h2>${p && !daBase ? 'Prodotto ' + esc(p.codice) : (daBase ? 'Nuova variante di ' + esc(daBase.nome_generico) : 'Nuovo prodotto')}</h2>
+    ${nuovo && !daBase ? `<label class="f" for="p_area">Area</label><select class="f" id="p_area"><option value="clinica">Cliniche</option><option value="laboratorio">Laboratorio</option><option value="entrambe">Cliniche e laboratorio</option></select>` : ''}
+    ${campo('p_nome', 'Nome generico', daBase ? daBase.nome_generico : (b.nome_generico || ''))}
+    ${campo('p_att', 'Prodotto attuale (come si chiama oggi, con la marca)', daBase ? daBase.prodotto_attuale : (b.prodotto_attuale || ''))}
+    <div class="row2"><div>${campo('p_var', 'Variante', daBase ? '' : (b.variante || ''))}</div><div>${campo('p_conf', 'Confezione', b.confezione || '')}</div></div>
+    <label class="f" for="p_rev">Revisione</label><select class="f" id="p_rev"><option>quindicinale</option><option>settimanale</option></select>
+    ${campo('p_nota', 'Nota', daBase ? '' : (b.nota || ''))}
+    ${p && !daBase ? `<label class="mu" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="p_att2" ${p.attivo === 'sì' ? 'checked' : ''}> In uso (se esce, togli la spunta: il codice resta)</label>` : ''}
+    <div class="err" id="p_err"></div>
+    <div class="row2"><button class="btn mini" id="p_ok">${p && !daBase ? 'Salva' : 'Crea'}</button><button class="btn mini sec" id="p_x">Chiudi</button></div>
+    ${p && !daBase ? '<p><button class="btn mini sec" id="p_var2">+ Aggiungi una variante di questo prodotto</button></p>' : ''}`);
+  document.getElementById('p_rev').value = b.revisione || 'quindicinale';
+  document.getElementById('p_x').onclick = chiudiPan;
+  const v2 = document.getElementById('p_var2'); if (v2) v2.onclick = () => formProdotto(null, p);
+  document.getElementById('p_ok').onclick = async () => {
+    const err = document.getElementById('p_err'); err.textContent = '';
+    try {
+      let r;
+      if (p && !daBase) {
+        const campi = {nome_generico: val('p_nome'), prodotto_attuale: val('p_att'), variante: val('p_var'), confezione: val('p_conf'), revisione: val('p_rev'), nota: val('p_nota'), attivo: document.getElementById('p_att2').checked ? 'sì' : 'no'};
+        const diff = {}; Object.keys(campi).forEach(k => { if (campi[k] !== p[k]) diff[k] = campi[k]; });
+        if (!Object.keys(diff).length) { chiudiPan(); return; }
+        r = await api('g_prodotto_salva', null, {codice: p.codice, campi: diff});
+        toast(r.cambiati + ' campi salvati', true);
+      } else {
+        r = await api('g_prodotto_aggiungi', null, {prodotto: daBase ? daBase.codice : '', area: daBase ? daBase.area : val('p_area'), nome_generico: val('p_nome'), prodotto_attuale: val('p_att'), variante: val('p_var'), confezione: val('p_conf'), revisione: val('p_rev'), nota: val('p_nota')});
+        toast('Creato ' + esc(r.codice), true);
+      }
+      chiudiPan(); await dopoSalvataggio(r); gProdotti();
+    } catch (e) { err.textContent = erroreGest(e); }
   };
 }
-function disattiva() {
-  const n = CODA.length;
-  if (!confirm('Disattivare questo telefono? Dovrai inserire di nuovo indirizzo, sede e codice.' + (n ? '\n\nATTENZIONE: ' + n + ' movimenti non ancora inviati andranno persi.' : ''))) return;
-  ['cfg', 'cat', 'base', 'seq', 'coda', 'recenti'].forEach(k => localStorage.removeItem('mg_' + k));
-  location.replace(location.pathname + location.search);
+// --- Scorte (griglia prodotti x sedi, modifica in cella) ---
+let GS = null, gsArea = 'clinica', gsF = {q: '', tutti: false, solo: false}, MOD = {};
+const gsOrig = (c, s, i) => GS.scorte[c] && GS.scorte[c][s] ? String(GS.scorte[c][s][i]) : '';
+const gsVal = (c, s, i) => MOD[c + '|' + s] ? MOD[c + '|' + s][i] : gsOrig(c, s, i);
+async function gScorte() {
+  cornice('scorte', '<div class="card">Carico…</div>');
+  const t = performance.now();
+  try { GS = await api('g_scorte', {area: gsArea}); } catch (e) { M().insertAdjacentHTML('beforeend', `<div class="err">${esc(erroreGest(e))}</div>`); return; }
+  MOD = {};
+  window.__t.gest.push(['scorte', Math.round(performance.now() - t)]);
+  disegnaGS();
 }
-function codiceMascherato(t) { return t ? '••••' + String(t).slice(-4) : '—'; }
-function vImpostazioni() {
-  M().innerHTML = `<div class="card"><h2>Impostazioni del telefono</h2>
-   <label class="mu">Chi usa questo telefono (facoltativo)</label><input type="text" id="chi" value="${esc(CFG.chi)}">
-   <p class="mu">Sede: <b>${esc(CFG.sede)}</b> · server: <b>${esc(CFG.api || 'questo computer')}</b> · codice: <b>${esc(codiceMascherato(CFG.token))}</b> · movimenti in attesa: ${CODA.length}</p>
-   <button class="btn pic" id="ok">Salva</button>
-   <p><button class="btn sec pic" id="dis">Cambia sede / disattiva</button></p>
-   <p class="mu"><b>iPhone:</b> usa l'app da Safari (non dall'icona sulla schermata Home), perché la fotocamera apre i QR in Safari.</p></div>`;
-  document.getElementById('dis').onclick = disattiva;
-  document.getElementById('ok').onclick = () => { CFG.chi = document.getElementById('chi').value.trim(); LS.set('cfg', CFG); toast('Salvato', true); };
+function gsErrore(c, s) {       // null se la coppia è valida
+  const m = MOD[c + '|' + s]; if (!m) return null;
+  const a = m[0].trim(), b = m[1].trim();
+  if (a === '' && b === '') return null;
+  if (a === '' || b === '') return 'servono minimo e massimo';
+  if (!/^\d{1,5}$/.test(a) || !/^\d{1,5}$/.test(b)) return 'solo numeri interi';
+  if (+a > +b) return 'minimo maggiore del massimo';
+  return null;
 }
+function disegnaGS() {
+  const t = norm(gsF.q).split(/\s+/).filter(Boolean), sedi = GS.sedi;
+  const modCod = new Set(Object.keys(MOD).map(k => k.split('|')[0]));
+  const l = GS.prodotti.filter(p => (gsF.tutti || p.attivo === 'sì') && (!gsF.solo || modCod.has(p.codice)) && t.every(w => norm(p.codice + ' ' + p.nome + ' ' + p.variante).includes(w)));
+  const nm = Object.keys(MOD).length;
+  cornice('scorte', `<div class="card"><div class="row2"><select class="f" id="sa" style="margin:0"><option value="clinica">Cliniche</option><option value="laboratorio">Laboratorio</option></select>
+      <input id="sq" type="search" placeholder="Filtra prodotto, variante, codice…" value="${esc(gsF.q)}"></div>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px">
+      <label class="mu" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ss" ${gsF.solo ? 'checked' : ''}> Solo le righe cambiate (${modCod.size})</label>
+      <label class="mu" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="st" ${gsF.tutti ? 'checked' : ''}> Anche i prodotti non in uso</label></div>
+    <p class="mu" style="margin:8px 0 0">Riordino quando le confezioni chiuse sono ≤ minimo; si ricarica fino al massimo. Celle vuote = il prodotto non si tiene in quella sede.</p>
+    <p><button class="btn mini" id="ssalva" ${nm ? '' : 'disabled'}>Salva ${nm ? nm + ' modifiche' : 'modifiche'}</button> <button class="btn mini sec" id="sscarta" ${nm ? '' : 'disabled'}>Scarta</button> <button class="btn mini sec" id="scopia">Copia scorte da…</button> <span class="mu">${l.length} righe</span></p>
+    <div class="err" id="serr"></div></div>
+    <div class="tw"><table class="g"><thead><tr><th>Prodotto</th>${sedi.map(s => `<th colspan="2" style="text-align:center">${esc(s.nome)}${s.attiva !== 'sì' ? ' (non attiva)' : ''}<br><span class="mu" style="font-weight:400">min · max</span></th>`).join('')}</tr></thead>
+    <tbody>${l.map(p => `<tr><td class="nm"><div style="font-weight:600">${esc(p.nome)}</div><div class="mu">${esc(p.variante)} · ${esc(p.confezione)} · ${esc(p.codice)}${p.attivo !== 'sì' ? ' · non in uso' : ''}</div></td>${sedi.map(s => {
+      const k = p.codice + '|' + s.id, mod = !!MOD[k], ko = gsErrore(p.codice, s.id);
+      return [0, 1].map(i => `<td><input class="gi${mod ? ' mod' : ''}${ko ? ' ko' : ''}" type="text" inputmode="numeric" data-k="${esc(k)}" data-i="${i}" value="${esc(gsVal(p.codice, s.id, i))}" ${ko ? `title="${esc(ko)}"` : ''}></td>`).join('');
+    }).join('')}</tr>`).join('')}</tbody></table></div>`);
+  document.getElementById('sa').value = gsArea;
+  document.getElementById('sa').onchange = e => { if (nm && !confirm('Ci sono modifiche non salvate: le perdi. Continuo?')) { e.target.value = gsArea; return; } gsArea = e.target.value; gScorte(); };
+  const q = document.getElementById('sq');
+  q.oninput = () => { gsF.q = q.value; clearTimeout(q._t); q._t = setTimeout(() => { disegnaGS(); const n = document.getElementById('sq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 200); };
+  document.getElementById('ss').onchange = e => { gsF.solo = e.target.checked; disegnaGS(); };
+  document.getElementById('st').onchange = e => { gsF.tutti = e.target.checked; disegnaGS(); };
+  document.getElementById('sscarta').onclick = () => { MOD = {}; disegnaGS(); };
+  document.getElementById('ssalva').onclick = salvaGS;
+  document.getElementById('scopia').onclick = formCopia;
+  M().querySelector('tbody').addEventListener('input', e => {
+    const i = e.target; if (!i.dataset.k) return;
+    const [c, s] = i.dataset.k.split('|');
+    const a = M().querySelector(`[data-k="${c}|${s}"][data-i="0"]`).value, b = M().querySelector(`[data-k="${c}|${s}"][data-i="1"]`).value;
+    if (a === gsOrig(c, s, 0) && b === gsOrig(c, s, 1)) delete MOD[c + '|' + s]; else MOD[c + '|' + s] = [a, b];
+    const ko = gsErrore(c, s);
+    M().querySelectorAll(`[data-k="${c}|${s}"]`).forEach(x => { x.classList.toggle('mod', !!MOD[c + '|' + s]); x.classList.toggle('ko', !!ko); x.title = ko || ''; });
+    const n = Object.keys(MOD).length, bs = document.getElementById('ssalva');
+    bs.disabled = !n; bs.textContent = 'Salva ' + (n ? n + ' modifiche' : 'modifiche'); document.getElementById('sscarta').disabled = !n;
+  });
+}
+async function salvaGS() {
+  const err = document.getElementById('serr'); err.textContent = '';
+  const per = {};
+  for (const k of Object.keys(MOD)) {
+    const [c, s] = k.split('|'), ko = gsErrore(c, s);
+    if (ko) { err.textContent = `${c} (${s}): ${ko}. Correggi le celle rosse.`; return; }
+    (per[s] = per[s] || []).push({codice: c, minimo: MOD[k][0].trim(), massimo: MOD[k][1].trim()});
+  }
+  let tot = 0;
+  try {
+    for (const s of Object.keys(per)) { const r = await api('g_scorte_salva', null, {sede: s, modifiche: per[s]}); tot += r.cambiate; await dopoSalvataggio(r); }
+    toast(tot + ' righe salvate', true); gScorte();
+  } catch (e) { err.textContent = erroreGest(e); }
+}
+function formCopia() {
+  const sedi = GS.sedi;
+  if (sedi.length < 2) { toast('Serve almeno un\'altra sede della stessa area', true); return; }
+  apriPan(`<h2>Copia scorte da…</h2><p class="mu">Riempie le scorte di una sede (per esempio una nuova) partendo da un'altra. Minimo e massimo si possono poi cambiare.</p>
+    <div class="row2"><div><label class="f" for="c_da">Da</label><select class="f" id="c_da">${sedi.map(s => `<option value="${s.id}">${esc(s.nome)}</option>`).join('')}</select></div>
+    <div><label class="f" for="c_a">A</label><select class="f" id="c_a">${sedi.map(s => `<option value="${s.id}">${esc(s.nome)}</option>`).join('')}</select></div></div>
+    <label class="mu" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="c_s"> Sostituisci anche i valori già presenti nella sede di arrivo</label>
+    <div class="err" id="c_err">${Object.keys(MOD).length ? 'Ci sono modifiche non salvate: salvale prima.' : ''}</div>
+    <div class="row2"><button class="btn mini" id="c_ok">Copia</button><button class="btn mini sec" id="c_x">Chiudi</button></div>`);
+  document.getElementById('c_a').selectedIndex = 1;
+  document.getElementById('c_x').onclick = chiudiPan;
+  document.getElementById('c_ok').onclick = async () => {
+    const err = document.getElementById('c_err');
+    if (Object.keys(MOD).length) { err.textContent = 'Ci sono modifiche non salvate: salvale prima.'; return; }
+    try { const r = await api('g_scorte_copia', null, {da: val('c_da'), a: val('c_a'), sostituisci: document.getElementById('c_s').checked}); chiudiPan(); toast(`Copiate ${r.copiate}, lasciate come erano ${r.saltate}`, true); await dopoSalvataggio(r); gScorte(); }
+    catch (e) { err.textContent = erroreGest(e); }
+  };
+}
+// --- Sedi ---
+let GSedi = [];
+async function gSedi() {
+  cornice('sedi', '<div class="card">Carico…</div>');
+  try { GSedi = (await api('g_sedi')).sedi; } catch (e) { M().insertAdjacentHTML('beforeend', `<div class="err">${esc(erroreGest(e))}</div>`); return; }
+  cornice('sedi', `<div class="card"><button class="btn mini" id="sadd">+ Aggiungi sede</button><p class="mu">Il codice interno di una sede non cambia mai; si può rinominare o disattivare.</p>
+    ${GSedi.map(s => `<div class="riga sc" data-s="${esc(s.id)}"><div class="t"><div class="n">${esc(s.nome)}</div><div class="mu">${esc(s.id)} · ${esc(s.area)}</div></div>${s.attiva !== 'sì' ? '<span class="bad ko">non attiva</span>' : '<span class="bad ok">attiva</span>'}</div>`).join('')}</div>`);
+  document.getElementById('sadd').onclick = () => formSede(null);
+  M().querySelectorAll('[data-s]').forEach(r => r.onclick = () => formSede(GSedi.find(s => s.id === r.dataset.s)));
+}
+function formSede(s) {
+  apriPan(`<h2>${s ? 'Sede ' + esc(s.nome) : 'Nuova sede'}</h2>${campo('s_nome', 'Nome', s ? s.nome : '')}
+    ${s ? '' : `<label class="f" for="s_area">Area</label><select class="f" id="s_area"><option value="clinica">Clinica</option><option value="laboratorio">Laboratorio</option></select>`}
+    ${s ? `<label class="mu" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="s_att" ${s.attiva === 'sì' ? 'checked' : ''}> Attiva</label>` : ''}
+    <div class="err" id="s_err"></div><div class="row2"><button class="btn mini" id="s_ok">${s ? 'Salva' : 'Crea'}</button><button class="btn mini sec" id="s_x">Chiudi</button></div>`);
+  document.getElementById('s_x').onclick = chiudiPan;
+  document.getElementById('s_ok').onclick = async () => {
+    try {
+      const r = await api('g_sede_salva', null, s ? {id: s.id, nome: val('s_nome'), attiva: document.getElementById('s_att').checked ? 'sì' : 'no'} : {nome: val('s_nome'), area: val('s_area')});
+      chiudiPan(); toast(s ? 'Sede salvata' : 'Sede creata: ' + esc(r.id), true); await dopoSalvataggio(r); gSedi();
+    } catch (e) { document.getElementById('s_err').textContent = erroreGest(e); }
+  };
+}
+// --- Accessi ---
+let GA = [];
+async function gAccessi() {
+  cornice('accessi', '<div class="card">Carico…</div>');
+  try { GA = (await api('g_accessi')).accessi; GSedi = (await api('g_sedi')).sedi; } catch (e) { M().insertAdjacentHTML('beforeend', `<div class="err">${esc(erroreGest(e))}</div>`); return; }
+  cornice('accessi', `<div class="card"><button class="btn mini" id="aadd">+ Aggiungi persona</button>
+    ${GA.map(a => `<div class="riga sc" data-e="${esc(a.email)}"><div class="t"><div class="n">${esc(a.nome)}</div><div class="mu">${esc(a.email)} · ${esc(a.ruolo)} · ${esc(a.sedi)}</div></div>${a.attivo !== 'sì' ? '<span class="bad ko">non attivo</span>' : ''}</div>`).join('')}</div>`);
+  document.getElementById('aadd').onclick = () => formAccesso(null);
+  M().querySelectorAll('[data-e]').forEach(r => r.onclick = () => formAccesso(GA.find(a => a.email === r.dataset.e)));
+}
+function formAccesso(a) {
+  const mie = a ? (a.sedi === 'tutte' ? GSedi.map(s => s.id) : a.sedi.split(',')) : [];
+  apriPan(`<h2>${a ? esc(a.nome) : 'Nuova persona'}</h2>
+    ${a ? `<p class="mu">${esc(a.email)}</p>` : campo('a_mail', 'Email aziendale', '', 'email')}${campo('a_nome', 'Nome', a ? a.nome : '')}
+    <label class="f" for="a_ruolo">Ruolo</label><select class="f" id="a_ruolo"><option value="operatore">operatore (assistenti, laboratorio)</option><option value="responsabile">responsabile (clinic manager)</option><option value="amministrazione">amministrazione (tutto)</option></select>
+    <div id="a_sedi"><label class="f">Sedi</label>${GSedi.map(s => `<label class="mu" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" data-sd="${esc(s.id)}" ${mie.includes(s.id) ? 'checked' : ''}> ${esc(s.nome)}${s.attiva !== 'sì' ? ' (non attiva)' : ''}</label>`).join('')}</div>
+    <label class="mu" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="a_att" ${!a || a.attivo === 'sì' ? 'checked' : ''}> Può entrare</label>
+    <div class="err" id="a_err"></div><div class="row2"><button class="btn mini" id="a_ok">${a ? 'Salva' : 'Aggiungi'}</button><button class="btn mini sec" id="a_x">Chiudi</button></div>`);
+  document.getElementById('a_ruolo').value = a ? a.ruolo : 'operatore';
+  const mostra = () => { document.getElementById('a_sedi').style.display = val('a_ruolo') === 'amministrazione' ? 'none' : ''; };
+  document.getElementById('a_ruolo').onchange = mostra; mostra();
+  document.getElementById('a_x').onclick = chiudiPan;
+  document.getElementById('a_ok').onclick = async () => {
+    const sedi = [...panc.querySelectorAll('[data-sd]')].filter(c => c.checked).map(c => c.dataset.sd).join(',');
+    try {
+      await api('g_accesso_salva', null, {email: a ? a.email : val('a_mail'), nome: val('a_nome'), ruolo: val('a_ruolo'), sedi, attivo: document.getElementById('a_att').checked ? 'sì' : 'no'}).then(dopoSalvataggio);
+      chiudiPan(); toast('Accesso salvato', true); gAccessi();
+    } catch (e) { document.getElementById('a_err').textContent = erroreGest(e); }
+  };
+}
+// --- Storico ---
+async function gStorico() {
+  cornice('storico', '<div class="card">Carico…</div>');
+  let r; try { r = await api('g_storico', {limite: 300}); } catch (e) { M().insertAdjacentHTML('beforeend', `<div class="err">${esc(erroreGest(e))}</div>`); return; }
+  const ora = s => { const d = new Date(s); return isNaN(d) ? s : d.toLocaleString('it-IT', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'}); };
+  cornice('storico', `<div class="card"><h2>Ultime modifiche</h2><p class="mu">Le più recenti in alto. Lo scrive lo script, in automatico.</p></div>
+    <div class="tw"><table class="g"><thead><tr><th>Quando</th><th>Chi</th><th>Scheda</th><th>Chiave</th><th>Campo</th><th>Prima</th><th>Dopo</th></tr></thead>
+    <tbody>${r.righe.map(x => `<tr><td>${esc(ora(x.ora))}</td><td>${esc(x.email.split('@')[0])}</td><td>${esc(x.scheda)}</td><td>${esc(x.chiave)}</td><td>${esc(x.campo)}</td><td style="white-space:normal;max-width:260px">${esc(x.prima)}</td><td style="white-space:normal;max-width:260px">${esc(x.dopo)}</td></tr>`).join('') || '<tr><td colspan="7" class="mu">Ancora nessuna modifica</td></tr>'}</tbody></table></div>`);
+}
+// ---------- smistamento viste ----------
 function render() {
   const h = location.hash.slice(1);
   if (h !== 'scan') ferma();
-  const r = h.startsWith('v/') ? 'var' : (h || 'home');
+  chiudiPan();
+  const r = h.startsWith('v/') ? 'var' : h.startsWith('g') ? 'g' : (h || 'home');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
-  if (!attivo()) { vAttiva(); return; }
+  M().className = '';
+  if (!SESS || h === 'login') { vLogin(); return; }
+  if (r === 'g') { if (!SESS.gestione) { location.hash = ''; return; } vGestione(h); window.scrollTo(0, 0); return; }
+  if (r === 'account') { vAccount(); return; }
+  if (!SEDE) { vScegliSede(); return; }
   if (!CAT) { M().innerHTML = '<div class="card">Primo avvio: scarico il catalogo…</div>'; return; }
   if (r === 'var') vVar(decodeURIComponent(h.slice(2)).toUpperCase());
   else if (r === 'lista') vLista();
   else if (r === 'giacenze') vGiacenze();
   else if (r === 'scan') vScan();
-  else if (r === 'impostazioni') vImpostazioni();
   else vHome();
   window.scrollTo(0, 0);
 }
 // ---------- avvio ----------
-function aggiornaTesta() { document.getElementById('sede').textContent = CFG.sede ? CFG.sede.charAt(0).toUpperCase() + CFG.sede.slice(1) : '—'; }
-aggiornaTesta();
-document.getElementById('sede').onclick = () => { location.hash = '#impostazioni'; };
 document.getElementById('tundo').onclick = annulla;
+document.getElementById('utente').onclick = () => { location.hash = '#account'; };
+document.getElementById('sync').onclick = () => { if (ultimoErr === 'accesso') location.hash = '#login'; };
 window.addEventListener('hashchange', render);
-indicizza(); render(); mostraSync();
+if (SESS && SEDE) caricaSedeLocale();
+aggiornaTesta(); render(); mostraSync();
 window.__t.boot = +(performance.now()).toFixed(1);        // ms dall'inizio della navigazione alla prima schermata
-pull(); flush();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { pull(); flush(); } });
-window.addEventListener('online', () => { ritardo = 0; flush(); pull(); });
+(async () => { if (SESS && TOK) { await controllaVersione(); pull(); flush(); } })();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { controllaVersione(); pull(); flush(); } });
+window.addEventListener('online', () => { ritardo = 0; flush(); pull(); controllaVersione(); });
 setInterval(() => { if (!document.hidden) pull(); }, 60000);
-try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}   // chiede al telefono di non cancellare i dati
+setInterval(() => { if (!document.hidden) controllaVersione(); }, VERSIONE_MS);
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register('sw.js');
 </script>
 </body>
