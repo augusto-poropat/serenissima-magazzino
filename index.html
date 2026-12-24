@@ -77,7 +77,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.10</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.11</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -621,7 +621,10 @@ async function caricaInv() {
 const META = {castions: 0, cassola: 0, trieste: 1, susegana: 1};
 const daScans = id => { const o = sedeObj(); if (!o) return false; if (o.area === 'laboratorio') return true; const m = META[SEDE]; return m != null && parseInt(String(id).slice(1, 5), 10) % 2 === m; };
 const haBarre = id => Object.values(BARRE).some(v => v[0] === id);
-const rigaInv = x => `<div class="riga sc" data-c="${x.id}"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.id)}${daScans(x.id) && !haBarre(x.id) ? ' · <b style="color:var(--pr)">da scansionare</b>' : ''}</div></div></div>`;
+// prodotti scansionati in QUESTA sede (righe di conteggio con il codice a barre): il doppio controllo è per sede, non vale la scansione dell'altro centro
+let SCAN_SEDE = new Set();
+const scansionatiQui = () => new Set(righeInv().filter(x => x[2]).map(x => x[1] || (BARRE[x[2]] || [])[0]).filter(Boolean));
+const rigaInv = (x, no) => `<div class="riga sc" data-c="${x.id}"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.c)} · ${esc(x.id)}${daScans(x.id) && !SCAN_SEDE.has(x.id) ? ' · <b style="color:var(--pr)">da scansionare</b>' : ''}</div></div>${no ? `<button class="btn sec mini" data-no="${x.id}" style="width:auto;padding:6px 10px;font-size:12px">Non ce l'abbiamo</button>` : ''}</div>`;
 function vInventario() {
   const zona = LS.get('chi_' + SEDE, ''), mie = LS.get('chi_l_' + SEDE, []);
   if (INV.sede !== SEDE) INV = {sede: SEDE, nome: nomeInv(), righe: LS.get('inv_' + SEDE + '_' + nomeInv(), [])};
@@ -663,20 +666,26 @@ function vInventario() {
     const s = sommaConteggi(righeInv(), BARRE), z = LS.get('chi_' + SEDE, ''), qui = Object.entries(s.perZona[z] || {}).filter(x => x[1] > 0).reverse();
     const nome = k => { const i = s.info[k], x = IDX[i.codice]; return x ? [breve(x.p), x.v + ' · ' + x.id] : [i.descr || i.codice || i.barcode, 'da abbinare' + (i.barcode ? ' · ' + i.barcode : '')]; };
     const contati = Object.keys(s.tot).filter(k => s.tot[k] > 0 || s.info[k].codice), daAb = Object.keys(BARRE).filter(b => !BARRE[b][0]);
-    const mancano = CAT.varianti.filter(x => aScaffale(x) && !(x.id in s.tot));
+    const mancano = CAT.varianti.filter(x => !(x.id in s.tot));   // inventario: tutto il catalogo della sede, non solo i prodotti a scorta
     const conB = new Set(Object.values(BARRE).map(v => v[0]).filter(Boolean)), senzaB = contati.filter(k => s.info[k].codice && !conB.has(s.info[k].codice));
-    const miei = CAT.varianti.filter(x => aScaffale(x) && daScans(x.id)), mieiFatti = miei.filter(x => conB.has(x.id)).length, mieiDa = miei.filter(x => !conB.has(x.id));
+    SCAN_SEDE = scansionatiQui();
+    const miei = CAT.varianti.filter(x => daScans(x.id) && !(s.tot[x.id] === 0 && !SCAN_SEDE.has(x.id))), mieiFatti = miei.filter(x => SCAN_SEDE.has(x.id)).length, mieiDa = miei.filter(x => !SCAN_SEDE.has(x.id));
     el.innerHTML = `${z ? `<div class="card"><h3 style="margin-top:0">Contati da ${esc(z)}: ${qui.length}</h3>${qui.map(([k, n]) => `<div class="riga sc" data-m="${esc(k)}"><div class="t"><div class="n">${esc(nome(k)[0])}</div><div class="mu">${esc(nome(k)[1])}${s.tot[k] !== n ? ' · totale sede ' + s.tot[k] : ''}</div></div><span class="g">${n}</span></div>`).join('') || '<div class="mu">Non hai ancora contato niente</div>'}</div>` : ''}
       <div class="card"><h3 style="margin-top:0">Codici a barre: ${mieiFatti} di ${miei.length}</h3><div class="mu">I prodotti segnati «da scansionare» vanno contati inquadrando il codice della confezione. Per gli altri basta scegliere il prodotto e scrivere la quantità.</div>
-        ${mieiDa.length ? `<details><summary class="mu" style="padding:8px 0">Da scansionare, ancora senza codice: ${mieiDa.length}</summary>${mieiDa.map(rigaInv).join('')}</details>` : ''}</div>
-      <div class="card"><h3 style="margin-top:0">Tutta la sede</h3><div class="mu">${contati.length} prodotti contati da ${Object.keys(s.perZona).length} ${Object.keys(s.perZona).length === 1 ? 'persona' : 'persone'}. Prodotti a scorta non ancora contati: <b>${mancano.length}</b>.</div>
-        <details><summary class="mu" style="padding:8px 0">Mostra quelli non contati</summary>${mancano.map(rigaInv).join('')}</details>
+        ${mieiDa.length ? `<details><summary class="mu" style="padding:8px 0">Da scansionare, ancora senza codice: ${mieiDa.length}</summary>${mieiDa.map(x => rigaInv(x, !(x.id in s.tot))).join('')}</details>` : ''}</div>
+      <div class="card"><h3 style="margin-top:0">Tutta la sede</h3><div class="mu">${contati.length} prodotti contati da ${Object.keys(s.perZona).length} ${Object.keys(s.perZona).length === 1 ? 'persona' : 'persone'}. Prodotti dell'elenco non ancora contati: <b>${mancano.length}</b>. Quelli che in studio non ci sono: «Non ce l'abbiamo».</div>
+        <details><summary class="mu" style="padding:8px 0">Mostra quelli non contati</summary>${mancano.map(x => rigaInv(x, true)).join('')}</details>
         ${daAb.length ? `<details><summary class="mu" style="padding:8px 0">Codici a barre da abbinare (tutte le sedi): ${daAb.length}</summary>${daAb.map(b => `<div class="riga sc" data-ab="${esc(b)}"><div class="t"><div class="n">${esc(BARRE[b][1] || b)}</div><div class="mu">${esc(b)}</div></div></div>`).join('')}</details>` : ''}
         ${senzaB.length ? `<details><summary class="mu" style="padding:8px 0">Contati senza codice a barre, da riprendere: ${senzaB.length}</summary>${senzaB.map(k => rigaInv(IDX[s.info[k].codice])).join('')}</details>` : ''}
         <button class="btn sec" id="icp" style="margin-top:10px">Copia la tabella dell'inventario</button>
         ${SESS.ruolo !== 'operatore' ? '<button class="btn sec" id="ich" style="margin-top:10px">Porta i totali nelle giacenze</button>' : ''}</div>`;
     el.querySelectorAll('[data-m]').forEach(e => e.onclick = () => { const i = s.info[e.dataset.m]; quantita(i.codice ? {id: i.codice} : {barre: i.barcode, descr: i.descr}, riprendi); });
     el.querySelectorAll('[data-c]').forEach(e => e.onclick = () => quantita({id: e.dataset.c}, riprendi));
+    el.querySelectorAll('[data-no]').forEach(b => b.onclick = ev => {   // prodotto che la sede non ha: conteggio 0 di chi conta, esce dalle liste
+      ev.stopPropagation(); const z = LS.get('chi_' + SEDE, ''); if (!z) { toast('Prima scegli il tuo nome', true); return; }
+      accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: b.dataset.no, barcode: '', descrizione: '', q: 0});
+      const op = [...el.querySelectorAll('details')].map(d => d.open); elenco(); [...el.querySelectorAll('details')].forEach((d, i) => { if (op[i]) d.open = true; });
+    });
     el.querySelectorAll('[data-ab]').forEach(e => e.onclick = () => abbina(e.dataset.ab, riprendi, riprendi));
     document.getElementById('icp').onclick = async () => {
       const zs = Object.keys(s.perZona).sort(), pul = v => String(v).replace(/[\t\n]/g, ' ');
@@ -708,7 +717,7 @@ function vInventario() {
       ${altri.length ? `<p class="mu" style="font-size:14px">Già contati da altri: ${esc(altri.join(', '))}. Scrivi solo quelli che hai contato tu, senza ricontare i loro.</p>` : ''}
       ${gia != null ? `<p class="bad" style="font-size:14px">Ne hai già contati ${gia}: scrivi il tuo totale aggiornato</p>` : ''}
       <label class="f" for="qq">Confezioni piene contate da ${esc(z)}</label><div class="mu" style="font-size:13px;margin:-4px 0 6px">Se non ce n'è nessuna piena ma ce n'è una aperta, scrivi 1. Esempi: 3 piene e 1 aperta = 3; nessuna piena e 2 aperte = 1.</div><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
-      ${r.id && !r.barre && daScans(r.id) && !haBarre(r.id) ? '<p class="bad" style="font-size:14px">Da scansionare: inquadra il codice della confezione qui sotto. Se non si legge o non c\'è, conta lo stesso.</p>' : ''}
+      ${r.id && !r.barre && daScans(r.id) && !scansionatiQui().has(r.id) ? '<p class="bad" style="font-size:14px">Da scansionare: inquadra il codice della confezione qui sotto. Se non si legge o non c\'è, conta lo stesso.</p>' : ''}
       ${r.id && !r.barre ? `<div id="qbw" style="margin-top:10px"><video id="qvid" playsinline muted hidden></video><div class="mu" id="qsm"></div><button class="btn sec" id="qb">${Object.values(BARRE).some(v => v[0] === r.id) ? 'Aggiungi un altro codice a barre' : 'Scansiona il codice di questo prodotto'}</button></div>` : ''}
       <div class="err" id="qe"></div><button class="btn" id="qs">Salva</button>
       ${r.barre && x ? '<button class="btn sec" id="qa" style="margin-top:10px">Non è questo prodotto</button>' : ''}${x && !r.barre ? '<button class="btn sec" id="qd" style="margin-top:10px">Marca o confezione diversa</button>' : ''}<button class="btn sec" id="qx" style="margin-top:10px">Annulla</button>`);
@@ -731,7 +740,7 @@ function vInventario() {
         const k = y.barre, v = k && BARRE[k];
         if (!k) { qsm.textContent = 'Questo è un QR del ripiano: inquadra il codice della confezione.'; return; }
         if (v && v[0] && v[0] !== r.id) { qsm.innerHTML = '<span class="bad">Questo codice è già di ' + esc(v[0]) + ' (' + esc(v[1] || '') + '). Se è sbagliato, scansionalo dalla pagina e premi «Non è questo prodotto».</span>'; }
-        else { salvaBarre(k, r.id, ''); qsm.textContent = 'Codice ' + k + ' aggiunto a questo prodotto.'; }
+        else { if (!v || v[0] !== r.id) salvaBarre(k, r.id, ''); r.barre = k; qsm.textContent = v && v[0] === r.id ? 'Codice ' + k + ' confermato: era già di questo prodotto.' : 'Codice ' + k + ' aggiunto a questo prodotto.'; }
         qv.hidden = true; ferma();
       });
     };
