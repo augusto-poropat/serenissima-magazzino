@@ -77,7 +77,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.5</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.7</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -225,8 +225,11 @@ function aggiornaTesta() {
   sub.innerHTML = h;
   sub.querySelectorAll('[data-area]').forEach(b => b.onclick = () => scegliArea(b.dataset.area));
   const sel = document.getElementById('selSede'); if (sel) sel.onchange = () => scegliSede(sel.value);
-  nav.innerHTML = `<a href="#" data-r="home"><span>⌕</span>Cerca</a><a href="#scan" data-r="scan"><span>▣</span>Scansiona</a><a href="#lista" data-r="lista"><span>☰</span>Venerdì</a><a href="#giacenze" data-r="giacenze"><span>▦</span>Giacenze</a>` +
+  // per ora solo l'inventario (CEO 24/12): le assistenti non vedono altro; chi ha la gestione la conserva
+  nav.innerHTML = SOLO_INV ? (SESS.gestione ? '<a href="#inventario" data-r="inventario"><span>▦</span>Inventario</a><a href="#g" data-r="g"><span>⚙</span>Gestione</a>' : '') :
+    `<a href="#" data-r="home"><span>⌕</span>Cerca</a><a href="#scan" data-r="scan"><span>▣</span>Scansiona</a><a href="#lista" data-r="lista"><span>☰</span>Venerdì</a><a href="#giacenze" data-r="giacenze"><span>▦</span>Giacenze</a>` +
     (SESS.gestione ? '<a href="#g" data-r="g"><span>⚙</span>Gestione</a>' : '');
+  nav.style.display = nav.innerHTML ? '' : 'none';
 }
 // ---------- rete: giacenze, catalogo, versione ----------
 async function flush() {
@@ -604,6 +607,7 @@ async function caricaInv() {
   const n = CODAX.length;
   try { const r = await api('conteggi', {sede, inventario: nome}); if (sede === SEDE && n === CODAX.length && !inVoloX) { INV.righe = r.righe; LS.set('inv_' + sede + '_' + nome, r.righe); } } catch (e) { if (e.codice === 'non_autorizzato') accessoScaduto(); }
 }
+const rigaInv = x => `<div class="riga sc" data-c="${x.id}"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.id)}</div></div></div>`;
 function vInventario() {
   const zona = LS.get('chi_' + SEDE, ''), mie = LS.get('chi_l_' + SEDE, []);
   if (INV.sede !== SEDE) INV = {sede: SEDE, nome: nomeInv(), righe: LS.get('inv_' + SEDE + '_' + nomeInv(), [])};
@@ -613,6 +617,7 @@ function vInventario() {
     <label class="f" for="iz">Chi sta contando?</label><select class="f" id="iz"><option value="">Scegli il tuo nome…</option>${zone.map(z => `<option ${z === zona ? 'selected' : ''}>${esc(z)}</option>`).join('')}<option value="+">Aggiungi il mio nome…</option></select></div>
   <div id="ic" ${zona ? '' : 'hidden'}><div class="card"><video id="vid" playsinline muted hidden></video><div class="mu" id="sm"></div>
     <button class="btn" id="ib">Scansiona</button>
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sec" id="inl1" style="flex:1;font-size:14px">Il codice non si legge</button><button class="btn sec" id="inl2" style="flex:1;font-size:14px">Il codice non c'è</button></div>
     <input id="iq" type="search" style="margin-top:10px" placeholder="Oppure scrivi nome o codice a barre" autocomplete="off" enterkeyhint="go"><div id="ir"></div></div></div>
   <div id="il"></div>`;
   const vid = document.getElementById('vid'), sm = document.getElementById('sm'), iq = document.getElementById('iq'), ir = document.getElementById('ir');
@@ -630,6 +635,7 @@ function vInventario() {
     else abbina(r.barre, x => quantita(x, riprendi), riprendi);
   };
   document.getElementById('ib').onclick = accendi;
+  ['inl1', 'inl2'].forEach(b => document.getElementById(b).onclick = () => { iq.placeholder = 'Cerca il prodotto per nome e contalo: il codice si riprende dopo'; iq.focus(); iq.scrollIntoView({block: 'center'}); });
   iq.oninput = () => {
     const l = trovaVar(iq.value, 20);
     ir.innerHTML = l.map(x => `<div class="riga sc" data-i="${x.id}"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.id)}</div></div></div>`).join('') +
@@ -644,13 +650,16 @@ function vInventario() {
     const nome = k => { const i = s.info[k], x = IDX[i.codice]; return x ? [breve(x.p), x.v + ' · ' + x.id] : [i.descr || i.codice || i.barcode, 'da abbinare' + (i.barcode ? ' · ' + i.barcode : '')]; };
     const contati = Object.keys(s.tot).filter(k => s.tot[k] > 0 || s.info[k].codice), daAb = Object.keys(BARRE).filter(b => !BARRE[b][0]);
     const mancano = CAT.varianti.filter(x => aScaffale(x) && !(x.id in s.tot));
+    const conB = new Set(Object.values(BARRE).map(v => v[0]).filter(Boolean)), senzaB = contati.filter(k => s.info[k].codice && !conB.has(s.info[k].codice));
     el.innerHTML = `${z ? `<div class="card"><h3 style="margin-top:0">Contati da ${esc(z)}: ${qui.length}</h3>${qui.map(([k, n]) => `<div class="riga sc" data-m="${esc(k)}"><div class="t"><div class="n">${esc(nome(k)[0])}</div><div class="mu">${esc(nome(k)[1])}${s.tot[k] !== n ? ' · totale sede ' + s.tot[k] : ''}</div></div><span class="g">${n}</span></div>`).join('') || '<div class="mu">Non hai ancora contato niente</div>'}</div>` : ''}
       <div class="card"><h3 style="margin-top:0">Tutta la sede</h3><div class="mu">${contati.length} prodotti contati da ${Object.keys(s.perZona).length} ${Object.keys(s.perZona).length === 1 ? 'persona' : 'persone'}. Prodotti a scorta non ancora contati: <b>${mancano.length}</b>.</div>
-        <details><summary class="mu" style="padding:8px 0">Mostra quelli non contati</summary>${mancano.map(rigaVar).join('')}</details>
+        <details><summary class="mu" style="padding:8px 0">Mostra quelli non contati</summary>${mancano.map(rigaInv).join('')}</details>
         ${daAb.length ? `<details><summary class="mu" style="padding:8px 0">Codici a barre da abbinare (tutte le sedi): ${daAb.length}</summary>${daAb.map(b => `<div class="riga sc" data-ab="${esc(b)}"><div class="t"><div class="n">${esc(BARRE[b][1] || b)}</div><div class="mu">${esc(b)}</div></div></div>`).join('')}</details>` : ''}
+        ${senzaB.length ? `<details><summary class="mu" style="padding:8px 0">Contati senza codice a barre, da riprendere: ${senzaB.length}</summary>${senzaB.map(k => rigaInv(IDX[s.info[k].codice])).join('')}</details>` : ''}
         <button class="btn sec" id="icp" style="margin-top:10px">Copia la tabella dell'inventario</button>
         ${SESS.ruolo !== 'operatore' ? '<button class="btn sec" id="ich" style="margin-top:10px">Porta i totali nelle giacenze</button>' : ''}</div>`;
     el.querySelectorAll('[data-m]').forEach(e => e.onclick = () => { const i = s.info[e.dataset.m]; quantita(i.codice ? {id: i.codice} : {barre: i.barcode, descr: i.descr}, riprendi); });
+    el.querySelectorAll('[data-c]').forEach(e => e.onclick = () => quantita({id: e.dataset.c}, riprendi));
     el.querySelectorAll('[data-ab]').forEach(e => e.onclick = () => abbina(e.dataset.ab, riprendi, riprendi));
     document.getElementById('icp').onclick = async () => {
       const zs = Object.keys(s.perZona).sort(), pul = v => String(v).replace(/[\t\n]/g, ' ');
@@ -687,7 +696,13 @@ function vInventario() {
     };
     dopoPan = poi;
     document.getElementById('qx').onclick = () => { chiudiPan(); poi(); };
-    const qa = document.getElementById('qa'); if (qa) qa.onclick = () => { chiudiPan(); abbina(r.barre, y => quantita(y, poi), poi); };
+    const qa = document.getElementById('qa'); if (qa) qa.onclick = () => { chiudiPan(); abbina(r.barre, y => {
+      if (gia > 0 && y.id && y.id !== r.id) {   // contato col prodotto sbagliato: il conteggio di chi conta passa al prodotto giusto
+        accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: r.id, barcode: '', descrizione: '', q: 0});
+        toast('Tolti ' + gia + ' da ' + r.id + ': scrivili sul prodotto giusto', true);
+      }
+      quantita(y, poi);
+    }, poi); };
   };
   document.getElementById('il').addEventListener('aggiorna', elenco);
   elenco(); caricaInv().then(() => { if (location.hash === '#inventario' && pan.hidden) elenco(); });
@@ -974,8 +989,10 @@ async function gStorico() {
     <tbody>${r.righe.map(x => `<tr><td>${esc(ora(x.ora))}</td><td>${esc(x.email.split('@')[0])}</td><td>${esc(x.scheda)}</td><td>${esc(x.chiave)}</td><td>${esc(x.campo)}</td><td style="white-space:normal;max-width:260px">${esc(x.prima)}</td><td style="white-space:normal;max-width:260px">${esc(x.dopo)}</td></tr>`).join('') || '<tr><td colspan="7" class="mu">Ancora nessuna modifica</td></tr>'}</tbody></table></div>`);
 }
 // ---------- smistamento viste ----------
+const SOLO_INV = true;   // app ridotta all'inventario (CEO 24/12/2026); false = app completa
 function render() {
   const h = location.hash.slice(1);
+  if (SOLO_INV && SESS && h !== 'login' && h !== 'account' && h !== 'inventario' && !inGestione(h)) { location.replace('#inventario'); return; }
   if (h !== 'scan' && h !== 'inventario') ferma();
   chiudiPan();
   const r = h.startsWith('v/') ? 'var' : inGestione(h) ? 'g' : (h || 'home');
