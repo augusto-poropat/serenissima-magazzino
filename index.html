@@ -104,6 +104,8 @@ let VER = LS.get('ver', 0);               // versione del catalogo che il telefo
 let SEDE = LS.get('sede', null);
 let CAT = null, IDX = {}, BASE = {}, SEQ = 0, RECENTI = [];
 let CODA = LS.get('coda', []);            // movimenti non ancora confermati dal server (ognuno porta la sua sede)
+let BARRE = LS.get('barre', {});           // codice a barre -> [codice prodotto o '' (da abbinare), descrizione]: vale per tutte le sedi
+let CODAX = LS.get('codax', []);          // abbinamenti e conteggi non ancora inviati: {k: 'b'|'c', sede, r}
 let inVolo = false, ritardo = 0, ultimoErr = '', erroreLogin = '';
 const VERSIONE_MS = LS.get('versione_ms', 300000);     // controllo versione del catalogo: ogni 5 minuti
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
@@ -188,11 +190,11 @@ async function avviaSessione() {         // dopo l'accesso: chi sei, quali sedi,
     if (!SESS.sedi.some(x => x.id === SEDE)) SEDE = SESS.sedi.length === 1 ? SESS.sedi[0].id : null;
     if (SEDE) { LS.set('sede', SEDE); caricaSedeLocale(); }
     if (location.hash === '#login') history.replaceState(null, '', location.pathname + location.search);
-    aggiornaTesta(); render(); pull(); flush();
+    aggiornaTesta(); render(); pull(); flush(); inviaX();
   } catch (e) { erroreLogin = e.codice === 'non_autorizzato' ? e.message : 'Server non raggiungibile: controlla la rete'; SESS = e.codice === 'non_autorizzato' ? null : SESS; if (e.codice === 'non_autorizzato') LS.del('sess'); aggiornaTesta(); render(); }
 }
 function esci() {
-  const n = CODA.length;
+  const n = CODA.length + CODAX.length;
   if (!confirm('Uscire da questo telefono?' + (n ? '\n\nATTENZIONE: ' + n + ' movimenti non ancora inviati andranno persi.' : ''))) return;
   Object.keys(localStorage).filter(k => k.startsWith('mg_') && k !== 'mg_versione_ms' && k !== 'mg_api').forEach(k => localStorage.removeItem(k));
   try { if (window.google && google.accounts) google.accounts.id.disableAutoSelect(); } catch (e) {}
@@ -247,6 +249,8 @@ async function flush() {
     else { ultimoErr = e.message; ritardo = Math.min(30000, ritardo ? ritardo * 2 : 2000); setTimeout(flush, ritardo); }
   } finally { inVolo = false; mostraSync(); if (CODA.length && !ritardo && ultimoErr !== 'accesso') setTimeout(flush, 0); }
 }
+const inGestione = h => h === 'g' || h.startsWith('g/');         // «giacenze» comincia per g ma non è Gestione
+const inPagina = () => inGestione(location.hash.slice(1)) || location.hash === '#inventario';
 async function pull() {
   if (!SESS || !TOK || !SEDE) return;
   const sede = SEDE, t = performance.now();
@@ -254,7 +258,8 @@ async function pull() {
     const [c, s] = await Promise.all([CAT ? null : api('catalogo', {sede}), api('stato', {sede})]);
     window.__t.pull.push(Math.round(performance.now() - t));
     if (sede !== SEDE) return;                                   // nel frattempo si è cambiata sede
-    if (c && c.varianti) { CAT = c; LS.set('cat_' + sede, c); indicizza(); if (!location.hash.startsWith('#g')) render(); }
+    if (c && c.varianti) { CAT = c; LS.set('cat_' + sede, c); indicizza(); if (!inPagina()) render(); }
+    if (s && s.barre) { BARRE = s.barre; LS.set('barre', BARRE); }
     if (s && !inVolo && s.seq >= SEQ) { BASE = s.giacenze; SEQ = s.seq; LS.set('base_' + sede, BASE); LS.set('seq_' + sede, SEQ); aggiornaNumeri(); }
     ultimoErr = '';
   } catch (e) { if (e.codice === 'non_autorizzato') accessoScaduto(); else if (e.codice === 'vietato') { await aggiornaDati(); } else ultimoErr = 'offline'; }
@@ -280,14 +285,16 @@ async function aggiornaDati() {
     CAT = c; LS.set('cat_' + SEDE, c); indicizza();
   }
   aggiornaTesta();
-  if (location.hash.startsWith('#g')) { datiNuovi = true; const b = document.getElementById('avviso'); if (b) b.hidden = false; }
+  if (location.hash === '#inventario') return;                   // non si ridisegna mentre si conta
+  if (inPagina()) { datiNuovi = true; const b = document.getElementById('avviso'); if (b) b.hidden = false; }
   else render();
 }
 function mostraSync() {
   const el = document.getElementById('sync');
   if (!SESS) { el.textContent = ''; return; }
   if (ultimoErr === 'accesso') { el.textContent = '⚠ Accedi'; return; }
-  el.textContent = CODA.length ? (ultimoErr ? '⚠ ' + CODA.length + ' in attesa' : '↻ ' + CODA.length + ' in invio') : (ultimoErr ? '⚠ offline' : '✓ salvato');
+  const nc = CODA.length + CODAX.length;
+  el.textContent = nc ? (ultimoErr ? '⚠ ' + nc + ' in attesa' : '↻ ' + nc + ' in invio') : (ultimoErr ? '⚠ offline' : '✓ salvato');
 }
 // ---------- movimenti (aggiornamento ottimistico: la schermata cambia subito, l'invio va in sottofondo) ----------
 let ultimo = null, tToast = 0;
@@ -411,46 +418,277 @@ function vLista() {
 }
 function vGiacenze() {
   const v = CAT.varianti.filter(aScaffale);
-  M().innerHTML = `<div class="card"><h2>Giacenze</h2><input id="f" type="search" placeholder="Filtra…"><label class="mu" style="display:flex;gap:8px;align-items:center;margin-top:10px">
+  M().innerHTML = `<a class="btn sec" style="text-align:center;text-decoration:none;margin-bottom:12px" href="#inventario">Inventario con codici a barre</a>
+  <div class="card"><h2>Giacenze</h2><input id="f" type="search" placeholder="Filtra…"><label class="mu" style="display:flex;gap:8px;align-items:center;margin-top:10px">
     <input type="checkbox" id="modo"> Conteggio (inventario): scrivi quante confezioni chiuse ci sono</label></div><div class="card" id="el"></div>
     <button class="btn" id="bSalvaC" style="display:none">Salva i conteggi</button>`;
   const el = document.getElementById('el'), f = document.getElementById('f'), modo = document.getElementById('modo'), bS = document.getElementById('bSalvaC');
+  const scritti = {};                                             // i numeri scritti restano anche se si cambia il filtro
   const disegna = () => {
     const t = norm(f.value).split(/\s+/).filter(Boolean);
     const lst = v.filter(x => t.every(w => x._q.includes(w)));
     el.innerHTML = lst.length ? lst.map(x => modo.checked
-      ? `<div class="riga"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.id)} · ora ${giac(x.id)}</div></div><input class="qn" type="number" inputmode="numeric" min="0" data-c="${x.id}" placeholder="${giac(x.id)}"></div>`
+      ? `<div class="riga"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.id)} · ora ${giac(x.id)}</div></div><input class="qn" type="number" inputmode="numeric" min="0" data-c="${x.id}" value="${esc(scritti[x.id] || '')}" placeholder="${giac(x.id)}"></div>`
       : rigaVar(x)).join('') : '<div class="mu">Nessuna voce</div>';
     bS.style.display = modo.checked ? '' : 'none';
+    el.querySelectorAll('[data-c]').forEach(i => i.oninput = () => { scritti[i.dataset.c] = i.value; });
   };
   f.oninput = disegna; modo.onchange = disegna; disegna();
   bS.onclick = () => {
     let n = 0;
-    el.querySelectorAll('[data-c]').forEach(i => { if (i.value !== '' && +i.value >= 0) { movimento(i.dataset.c, 'C', parseInt(i.value, 10)); n++; } });
+    Object.keys(scritti).forEach(id => { if (scritti[id] !== '' && +scritti[id] >= 0) { movimento(id, 'C', parseInt(scritti[id], 10)); n++; } delete scritti[id]; });
     toast(n + ' conteggi salvati', true); disegna();
   };
 }
-let flusso = null;
-async function vScan() {
-  M().innerHTML = `<div class="card"><h2>Scansiona il QR del ripiano</h2><video id="vid" playsinline muted></video><div class="mu" id="sm" style="margin-top:8px"></div></div>
-    <div class="card mu">In alternativa apri la fotocamera del telefono e inquadra il QR: si apre direttamente la scheda del prodotto.</div>`;
-  const sm = document.getElementById('sm');
-  if (!('BarcodeDetector' in window)) { sm.textContent = 'Questo browser non legge i QR dall\'app: usa la fotocamera del telefono oppure Cerca.'; return; }
-  try {
-    const det = new BarcodeDetector({formats: ['qr_code']});
-    flusso = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
-    const vid = document.getElementById('vid'); vid.srcObject = flusso; await vid.play();
-    sm.textContent = 'Inquadra il codice…';
-    const giro = async () => {
-      if (!flusso || location.hash !== '#scan') return;
-      try { const c = await det.detect(vid); if (c.length) { const id = idDaCodice(c[0].rawValue); if (id) { location.hash = '#v/' + id; return; } } } catch (e) {}
-      setTimeout(giro, 120);
-    };
-    giro();
-  } catch (e) { sm.textContent = 'Fotocamera non disponibile: ' + e.message; }
+// ---------- lettore: QR dei ripiani e codici a barre delle confezioni ----------
+function cifraOk(d) { let s = 0; for (let i = d.length - 2, p = 3; i >= 0; i--, p = 4 - p) s += +d[i] * p; return (10 - s % 10) % 10 === +d[d.length - 1]; }
+const MOD43 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%';
+/** Chiave unica del prodotto da ciò che si legge: GTIN a 14 cifre (EAN, UPC, GS1 anche con lotto e scadenza), HIBC senza lotto, altrimenti il testo.
+ *  null = non identifica il prodotto (lotto, scadenza, seriale, lettura incompleta). */
+function chiaveBarre(raw) {
+  const s = String(raw || '').trim().replace(/^\][A-Za-z]\d/, '').replace(/^\x1d+/, '');
+  let m = /^\(?01\)?(\d{14})/.exec(s) || /^https?:\/\/.*\/01\/(\d{14})/i.exec(s);
+  if (m && cifraOk(m[1])) return m[1];
+  if (/^(\d{8}|\d{12,14})$/.test(s)) return cifraOk(s) ? s.padStart(14, '0') : null;
+  if (/^\((10|11|17|21)\)/.test(s) || /^(11|17)\d{6}(10|11|17|21|$)/.test(s)) return null;
+  if (s[0] === '+') {
+    if (!/^\+[A-Za-z]/.test(s)) return null;                                   // HIBC secondario: solo lotto e scadenza
+    const u = s.toUpperCase(); if (u.includes('/')) return u.split('/')[0];
+    const c = [...u.slice(0, -1)].reduce((t, x) => t + MOD43.indexOf(x), 0) % 43;
+    return MOD43[c] === u[u.length - 1] ? u.slice(0, -1) : u;
+  }
+  const t = s.split('\x1d')[0].toUpperCase();
+  return /^[\x20-\x7e]{4,60}$/.test(t) && t[0] !== '=' ? t : null;
 }
+let flusso = null, rilevatore = null, giroN = 0;
+const FORMATI = ['qr_code', 'data_matrix', 'ean_13', 'ean_8', 'upc_a', 'code_128', 'code_39', 'itf'];
+/** Lettore del telefono (Chrome su Android) o, dove manca (Chrome e Safari su iPhone), la libreria zxing-wasm in lib/ (MIT, file locali, nessun servizio esterno). */
+async function creaRilevatore() {
+  if (rilevatore) return rilevatore;
+  if ('BarcodeDetector' in window && !LS.get('forza_zxing', false)) {
+    try { const ok = await BarcodeDetector.getSupportedFormats(), f = FORMATI.filter(x => ok.includes(x)); if (f.includes('ean_13')) return rilevatore = new BarcodeDetector({formats: f}); } catch (e) {}
+  }
+  if (!window.ZXingWASM) await new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'lib/zxing-reader.js'; s.onload = ok; s.onerror = () => ko(new Error('lettore non scaricato: serve la rete la prima volta')); document.head.appendChild(s); });
+  await ZXingWASM.prepareZXingModule({overrides: {locateFile: (f, pre) => f.endsWith('.wasm') ? new URL('lib/' + f, location.href).href : pre + f}, fireImmediately: true});
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', {willReadFrequently: true});
+  const opz = {formats: ['QRCode', 'DataMatrix', 'EAN13', 'EAN8', 'UPCA', 'Code128', 'Code39', 'ITF'], tryHarder: true, maxNumberOfSymbols: 4};
+  return rilevatore = {detect: async vid => {
+    const w = vid.videoWidth, h = vid.videoHeight; if (!w || !h) return [];
+    const k = Math.min(1, 1280 / Math.max(w, h)); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+    cx.drawImage(vid, 0, 0, cv.width, cv.height);
+    return (await ZXingWASM.readBarcodes(cx.getImageData(0, 0, cv.width, cv.height), opz)).filter(r => r.isValid).map(r => ({rawValue: r.text}));
+  }};
+}
+/** Accende la fotocamera nel riquadro video e chiama letto({id} | {barre}) alla prima lettura buona, poi si ferma in attesa. */
+async function leggi(vid, sm, letto) {
+  const mio = ++giroN;
+  try {
+    sm.textContent = 'Preparo il lettore…';
+    const det = await creaRilevatore();
+    if (!flusso || !flusso.active) flusso = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment', width: {ideal: 1920}, height: {ideal: 1080}}});
+    if (mio !== giroN || !vid.isConnected) { if (!document.querySelector('video')) ferma(); return false; }
+    vid.srcObject = flusso; await vid.play();
+  } catch (e) { sm.textContent = 'Lettore non disponibile (' + e.message + '): scrivi il codice qui sotto.'; return false; }
+  sm.textContent = 'Inquadra il codice a barre o il QR…';
+  let prima = '';
+  const giro = async () => {
+    if (mio !== giroN || !flusso || !vid.isConnected) return;
+    try {
+      const c = (await rilevatore.detect(vid)).map(x => x.rawValue);
+      const id = c.map(idDaCodice).find(Boolean), k = c.map(chiaveBarre).filter(Boolean).sort((a, b) => /^\d{14}$/.test(b) - /^\d{14}$/.test(a))[0];
+      if (mio !== giroN) return;
+      const ora = id ? 'id:' + id : k || '';
+      if (ora && ora === prima) { giroN++; if (navigator.vibrate) navigator.vibrate(60); letto(id ? {id} : {barre: k}); return; }   // due letture uguali di fila: niente errori di lettura
+      if (c.length && !ora) sm.textContent = 'Questo è il lotto o la scadenza: inquadra l\'altro codice della confezione.';
+      prima = ora;
+    } catch (e) {}
+    setTimeout(giro, 90);
+  };
+  giro(); return true;
+}
+/** Testo scritto a mano o da una pistola lettore: restituisce {id}, {barre} o null (= è una ricerca per nome). */
+function daTesto(v) {
+  v = String(v).trim(); const id = idDaCodice(v); if (id && IDX[id]) return {id};
+  const k = chiaveBarre(v); return k && (BARRE[k] || /^\d{14}$/.test(k) || k[0] === '+') ? {barre: k} : null;
+}
+function vScan() {
+  M().innerHTML = `<div class="card"><h2>Scansiona</h2><video id="vid" playsinline muted></video><div class="mu" id="sm" style="margin-top:8px"></div>
+    <input id="cman" type="text" style="margin-top:10px" placeholder="Oppure scrivi il codice a barre" autocomplete="off" enterkeyhint="go"></div>
+    <div class="card mu">Va bene il QR del ripiano o il codice a barre della confezione. Se il codice a barre è nuovo, l'app ti chiede di quale prodotto è.</div>`;
+  const vid = document.getElementById('vid'), sm = document.getElementById('sm');
+  const letto = r => {
+    const id = r.id || (BARRE[r.barre] || [])[0];
+    if (id) { location.hash = '#v/' + id; return; }
+    abbina(r.barre, x => { if (x.id) location.hash = '#v/' + x.id; else { toast('Segnato tra i codici da abbinare', true); leggi(vid, sm, letto); } }, () => leggi(vid, sm, letto));
+  };
+  document.getElementById('cman').onchange = e => { const r = daTesto(e.target.value); if (r) letto(r); else toast('Codice a barre non valido: controlla le cifre', true); };
+  leggi(vid, sm, letto);
+}
+// ---------- invio di abbinamenti e conteggi (coda sul telefono: funziona anche senza rete) ----------
+let inVoloX = false, ritardoX = 0;
+function accodaX(k, r) { CODAX.push({k, sede: SEDE, r}); LS.set('codax', CODAX); mostraSync(); setTimeout(inviaX, 0); }
+async function inviaX() {
+  if (inVoloX || !CODAX.length || !SESS || !TOK) return;
+  inVoloX = true;
+  const {k, sede} = CODAX[0]; let n = 0; while (n < CODAX.length && n < 100 && CODAX[n].k === k && CODAX[n].sede === sede) n++;
+  const righe = CODAX.slice(0, n).map(x => x.r);
+  const tolti = () => { CODAX = CODAX.slice(n); LS.set('codax', CODAX); };
+  try {
+    if (k === 'b') {
+      const r = await api('barcode_salva', null, {sede, righe}); tolti();
+      BARRE = r.barre; CODAX.forEach(x => { if (x.k === 'b') BARRE[x.r.barcode] = [x.r.codice, x.r.descrizione]; }); LS.set('barre', BARRE);
+      if (r.rifiutati.length) alert('Codice a barre ' + r.rifiutati.map(x => x.barcode + ': ' + x.motivo).join('\n'));
+    } else {
+      const r = await api('conta', null, {sede, righe}); tolti();
+      righe.forEach(x => { if (sede === INV.sede && x.inventario === INV.nome) INV.righe.push(rigaC(x)); });
+      if (r.scartate) alert(r.scartate + ' conteggi non accettati dal server: ricontrolla gli ultimi prodotti.');
+    }
+    ritardoX = 0; ultimoErr = '';
+  } catch (e) {
+    if (e.codice === 'non_autorizzato') accessoScaduto();
+    else if (e.codice === 'vietato') { tolti(); alert(n + ' registrazioni di una sede non più consentita sono state scartate.'); }
+    else { ultimoErr = e.message; ritardoX = Math.min(30000, ritardoX ? ritardoX * 2 : 2000); setTimeout(inviaX, ritardoX); }
+  } finally { inVoloX = false; mostraSync(); if (CODAX.length && !ritardoX && ultimoErr !== 'accesso') setTimeout(inviaX, 0); }
+}
+// ---------- abbinamento di un codice a barre nuovo ----------
+function trovaVar(testo, max) { const t = norm(testo).split(/\s+/).filter(Boolean); return !t.length ? [] : CAT.varianti.filter(x => t.every(w => x._q.includes(w))).sort((a, b) => aScaffale(b) - aScaffale(a)).slice(0, max); }
+function salvaBarre(barcode, codice, descrizione) { BARRE[barcode] = [codice, descrizione]; LS.set('barre', BARRE); accodaX('b', {barcode, codice, descrizione}); }
+function abbina(k, fatto, annullato) {
+  const v = BARRE[k] || ['', ''];
+  apriPan(`<h2>${v[0] ? 'Cambia abbinamento' : 'Codice a barre nuovo'}</h2><p class="mu">${esc(k)}${v[1] ? ' · ' + esc(v[1]) : ''}</p>
+    <label class="f" for="ab_q">Di quale prodotto è? Cercalo per nome, taglia o codice</label><input id="ab_q" type="search" autocomplete="off"><div id="ab_r"></div>
+    <details style="margin-top:14px"><summary class="mu">Non lo trovo nell'elenco</summary>
+      <label class="f" for="ab_d">Scrivi marca, nome e misura come sulla confezione</label><input id="ab_d" type="text" maxlength="120" value="${esc(v[1])}">
+      <div class="err" id="ab_e"></div><button class="btn sec" id="ab_n">Segna come «da abbinare»</button></details>
+    <button class="btn sec" id="ab_x" style="margin-top:12px">Annulla</button>`);
+  const q = document.getElementById('ab_q'), r = document.getElementById('ab_r');
+  q.oninput = () => {
+    const l = trovaVar(q.value, 30);
+    r.innerHTML = l.map(x => `<div class="riga sc" data-i="${x.id}"><div class="t"><div class="n" style="white-space:normal">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.c)} · ${esc(x.id)}</div></div></div>`).join('') || (q.value.trim() ? '<div class="mu" style="padding:10px 2px">Nessun prodotto trovato</div>' : '');
+    r.querySelectorAll('[data-i]').forEach(e => e.onclick = () => { chiudiPan(); salvaBarre(k, e.dataset.i, v[1]); fatto({id: e.dataset.i, barre: k}); });
+  };
+  document.getElementById('ab_n').onclick = () => {
+    const d = document.getElementById('ab_d').value.trim(); if (d.length < 3) { document.getElementById('ab_e').textContent = 'Scrivi almeno il nome'; return; }
+    chiudiPan(); salvaBarre(k, '', d); fatto({barre: k, descr: d});
+  };
+  dopoPan = annullato || null;
+  document.getElementById('ab_x').onclick = () => { chiudiPan(); if (annullato) annullato(); };
+  q.focus();
+}
+// ---------- inventario: si conta zona per zona, l'app somma le zone ----------
+const nomeInv = () => 'Inventario ' + new Date(Date.now() - 60 * 864e5).getFullYear();     // fino a fine febbraio vale per l'anno appena chiuso
+const ZONE = ['Magazzino', 'Sterilizzazione', 'Studio 1', 'Studio 2', 'Studio 3', 'Studio 4', 'Reception'];
+const rigaC = x => [x.zona, x.codice, x.barcode, x.descrizione, x.q, SESS.email.split('@')[0]];
+let INV = {sede: null, nome: '', righe: []};
+/** {zona: {chiave: {sotto: quantità}}}: vale l'ultimo numero per zona e prodotto; i codici abbinati dopo il conteggio si sommano al loro prodotto. */
+function sommaConteggi(righe, barre) {
+  const z = {}, info = {};
+  righe.forEach(([zona, codice, barcode, descr, q]) => {
+    const cod = codice || (barcode && barre[barcode] ? barre[barcode][0] : ''), k = cod || (barcode ? 'B:' + barcode : 'D:' + norm(descr));
+    const p = (z[zona] = z[zona] || {}); info[k] = {codice: cod, barcode, descr: descr || (barre[barcode] || [])[1] || ''};
+    if (codice || !barcode) p[k] = {'': q}; else (p[k] = p[k] || {})[barcode] = q;
+  });
+  const tot = {}, perZona = {};
+  Object.keys(z).forEach(a => { perZona[a] = {}; Object.keys(z[a]).forEach(k => { const n = Object.values(z[a][k]).reduce((x, y) => x + y, 0); perZona[a][k] = n; tot[k] = (tot[k] || 0) + n; }); });
+  return {tot, perZona, info};
+}
+const righeInv = () => INV.righe.concat(CODAX.filter(x => x.k === 'c' && x.sede === SEDE && x.r.inventario === INV.nome).map(x => rigaC(x.r)));
+async function caricaInv() {
+  const sede = SEDE, nome = nomeInv();
+  if (INV.sede !== sede || INV.nome !== nome) INV = {sede, nome, righe: LS.get('inv_' + sede + '_' + nome, [])};
+  if (inVoloX) return;
+  const n = CODAX.length;
+  try { const r = await api('conteggi', {sede, inventario: nome}); if (sede === SEDE && n === CODAX.length && !inVoloX) { INV.righe = r.righe; LS.set('inv_' + sede + '_' + nome, r.righe); } } catch (e) { if (e.codice === 'non_autorizzato') accessoScaduto(); }
+}
+function vInventario() {
+  const zona = LS.get('zona_' + SEDE, ''), mie = LS.get('zone_' + SEDE, []);
+  if (INV.sede !== SEDE) INV = {sede: SEDE, nome: nomeInv(), righe: LS.get('inv_' + SEDE + '_' + nomeInv(), [])};
+  const zone = [...new Set(ZONE.concat(mie, INV.righe.map(r => r[0]), zona ? [zona] : []))];
+  M().innerHTML = `<div class="card"><h2>${esc(nomeInv())} · ${esc((sedeObj() || {}).nome || '')}</h2>
+    <label class="f" for="iz">In quale zona sei?</label><select class="f" id="iz"><option value="">Scegli…</option>${zone.map(z => `<option ${z === zona ? 'selected' : ''}>${esc(z)}</option>`).join('')}<option value="+">Altra zona…</option></select></div>
+  <div id="ic" ${zona ? '' : 'hidden'}><div class="card"><video id="vid" playsinline muted hidden></video><div class="mu" id="sm"></div>
+    <button class="btn" id="ib">Scansiona</button>
+    <input id="iq" type="search" style="margin-top:10px" placeholder="Oppure scrivi nome o codice a barre" autocomplete="off" enterkeyhint="go"><div id="ir"></div></div></div>
+  <div id="il"></div>`;
+  const vid = document.getElementById('vid'), sm = document.getElementById('sm'), iq = document.getElementById('iq'), ir = document.getElementById('ir');
+  document.getElementById('iz').onchange = e => {
+    let z = e.target.value;
+    if (z === '+') { z = (prompt('Nome della zona (per esempio «Studio 5»)') || '').replace(/[\s€]+/g, ' ').replace(/^[\s=+]+/, '').trim().slice(0, 40); z = zone.find(x => norm(x) === norm(z)) || z; if (z) LS.set('zone_' + SEDE, [...new Set(mie.concat(z))]); }
+    LS.set('zona_' + SEDE, z); ferma(); vInventario();
+  };
+  const accendi = async () => { document.getElementById('ib').hidden = true; vid.hidden = false; if (!await leggi(vid, sm, letto) && vid.isConnected && !flusso) { vid.hidden = true; } };
+  const riprendi = () => { elenco(); if (!vid.hidden && vid.isConnected) leggi(vid, sm, letto); };
+  const letto = r => {
+    const b = r.barre && BARRE[r.barre];
+    if (r.id) quantita(r, riprendi);
+    else if (b) quantita(b[0] ? {id: b[0], barre: r.barre} : {barre: r.barre, descr: b[1]}, riprendi);
+    else abbina(r.barre, x => quantita(x, riprendi), riprendi);
+  };
+  document.getElementById('ib').onclick = accendi;
+  iq.oninput = () => {
+    const l = trovaVar(iq.value, 20);
+    ir.innerHTML = l.map(x => `<div class="riga sc" data-i="${x.id}"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.id)}</div></div></div>`).join('') +
+      (iq.value.trim().length > 2 && !daTesto(iq.value) ? '<div class="riga sc" id="inl"><div class="t mu">Non è nell\'elenco: contalo lo stesso con questo nome</div></div>' : '');
+    ir.querySelectorAll('[data-i]').forEach(e => e.onclick = () => { iq.value = ''; ir.innerHTML = ''; quantita({id: e.dataset.i}, riprendi); });
+    const nl = document.getElementById('inl'); if (nl) nl.onclick = () => { const d = iq.value.trim(); iq.value = ''; ir.innerHTML = ''; quantita({descr: d}, riprendi); };
+  };
+  iq.onkeydown = e => { if (e.key !== 'Enter') return; const r = daTesto(iq.value); if (r) { e.preventDefault(); iq.value = ''; ir.innerHTML = ''; letto(r); } };
+  const elenco = () => {
+    const el = document.getElementById('il'); if (!el) return;
+    const s = sommaConteggi(righeInv(), BARRE), z = LS.get('zona_' + SEDE, ''), qui = Object.entries(s.perZona[z] || {}).filter(x => x[1] > 0).reverse();
+    const nome = k => { const i = s.info[k], x = IDX[i.codice]; return x ? [breve(x.p), x.v + ' · ' + x.id] : [i.descr || i.codice || i.barcode, 'da abbinare' + (i.barcode ? ' · ' + i.barcode : '')]; };
+    const contati = Object.keys(s.tot).filter(k => s.tot[k] > 0 || s.info[k].codice), daAb = Object.keys(BARRE).filter(b => !BARRE[b][0]);
+    const mancano = CAT.varianti.filter(x => aScaffale(x) && !(x.id in s.tot));
+    el.innerHTML = `${z ? `<div class="card"><h3 style="margin-top:0">Contati qui: ${qui.length}</h3>${qui.map(([k, n]) => `<div class="riga sc" data-m="${esc(k)}"><div class="t"><div class="n">${esc(nome(k)[0])}</div><div class="mu">${esc(nome(k)[1])}${s.tot[k] !== n ? ' · in tutta la sede ' + s.tot[k] : ''}</div></div><span class="g">${n}</span></div>`).join('') || '<div class="mu">Ancora niente in questa zona</div>'}</div>` : ''}
+      <div class="card"><h3 style="margin-top:0">Tutta la sede</h3><div class="mu">${contati.length} prodotti contati in ${Object.keys(s.perZona).length} zone. Prodotti a scorta non ancora contati: <b>${mancano.length}</b>.</div>
+        <details><summary class="mu" style="padding:8px 0">Mostra quelli non contati</summary>${mancano.map(rigaVar).join('')}</details>
+        ${daAb.length ? `<details><summary class="mu" style="padding:8px 0">Codici a barre da abbinare (tutte le sedi): ${daAb.length}</summary>${daAb.map(b => `<div class="riga sc" data-ab="${esc(b)}"><div class="t"><div class="n">${esc(BARRE[b][1] || b)}</div><div class="mu">${esc(b)}</div></div></div>`).join('')}</details>` : ''}
+        <button class="btn sec" id="icp" style="margin-top:10px">Copia la tabella dell'inventario</button>
+        ${SESS.ruolo !== 'operatore' ? '<button class="btn sec" id="ich" style="margin-top:10px">Porta i totali nelle giacenze</button>' : ''}</div>`;
+    el.querySelectorAll('[data-m]').forEach(e => e.onclick = () => { const i = s.info[e.dataset.m]; quantita(i.codice ? {id: i.codice} : {barre: i.barcode, descr: i.descr}, riprendi); });
+    el.querySelectorAll('[data-ab]').forEach(e => e.onclick = () => abbina(e.dataset.ab, riprendi, riprendi));
+    document.getElementById('icp').onclick = async () => {
+      const zs = Object.keys(s.perZona).sort(), pul = v => String(v).replace(/[\t\n]/g, ' ');
+      const txt = [['Codice', 'Prodotto', 'Variante', 'Confezione', 'Codice a barre', 'Totale'].concat(zs)].concat(contati.sort().map(k => { const i = s.info[k], x = IDX[i.codice];
+        return [i.codice, x ? x.p : i.descr, x ? x.v : 'da abbinare', x ? x.c : '', i.codice ? Object.keys(BARRE).filter(b => BARRE[b][0] === i.codice).join(' ') : i.barcode, s.tot[k]].concat(zs.map(a => s.perZona[a][k] ?? '')); })).map(r => r.map(pul).join('\t')).join('\n');
+      try { await navigator.clipboard.writeText(txt); toast('Copiata: incollala in un foglio di calcolo', true); } catch (e) { prompt('Copia la tabella:', txt); }
+    };
+    const ch = document.getElementById('ich'); if (ch) ch.onclick = async () => {
+      await caricaInv();
+      const t = sommaConteggi(righeInv(), BARRE), camb = Object.keys(t.tot).filter(k => IDX[t.info[k].codice] && giac(k) !== t.tot[k]);
+      if (!camb.length) { toast('Le giacenze sono già uguali all\'inventario', true); return; }
+      if (!confirm('Le giacenze di ' + camb.length + ' prodotti diventano quelle contate. I prodotti non contati restano come sono. Fallo a conteggio finito, prima di ricominciare a usare la merce. Continuare?')) return;
+      camb.forEach(k => movimento(k, 'C', t.tot[k])); toast(camb.length + ' giacenze aggiornate', true);
+    };
+  };
+  const quantita = (r, poi) => {
+    const x = IDX[r.id], z = LS.get('zona_' + SEDE, ''), k = r.id || (r.barre ? 'B:' + r.barre : 'D:' + norm(r.descr)), gia = (sommaConteggi(righeInv(), BARRE).perZona[z] || {})[k];
+    if (r.id && !x) { alert('Il prodotto ' + r.id + ' non è nel catalogo di questa sede.'); poi(); return; }
+    apriPan(`<h2>${esc(x ? breve(x.p) : r.descr || r.barre)}</h2><p>${x ? `<b>${esc(x.v)}</b><br><span class="mu">Confezione: ${esc(x.c)} · ${esc(x.id)}</span>` : '<span class="bad">da abbinare</span>'}</p>
+      ${gia != null ? `<p class="bad" style="font-size:14px">In questa zona ce ne sono già ${gia}: scrivi il totale della zona</p>` : ''}
+      <label class="f" for="qq">Confezioni chiuse in «${esc(z)}»</label><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
+      <div class="err" id="qe"></div><button class="btn" id="qs">Salva</button>
+      ${r.barre && x ? '<button class="btn sec" id="qa" style="margin-top:10px">Non è questo prodotto</button>' : ''}<button class="btn sec" id="qx" style="margin-top:10px">Annulla</button>`);
+    const i = document.getElementById('qq');
+    document.getElementById('qm').onclick = () => { i.value = Math.max(0, (parseInt(i.value, 10) || 0) - 1); };
+    document.getElementById('qp').onclick = () => { i.value = (parseInt(i.value, 10) || 0) + 1; };
+    i.onfocus = () => i.select();
+    document.getElementById('qs').onclick = () => {
+      const q = Number(i.value); if (i.value === '' || !Number.isInteger(q) || q < 0 || q > 9999) { document.getElementById('qe').textContent = 'Scrivi un numero intero'; return; }
+      chiudiPan();
+      accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: r.id || '', barcode: r.barre || '', descrizione: r.id ? '' : r.descr || '', q});
+      toast('Salvato: ' + q, true); poi();
+    };
+    dopoPan = poi;
+    document.getElementById('qx').onclick = () => { chiudiPan(); poi(); };
+    const qa = document.getElementById('qa'); if (qa) qa.onclick = () => { chiudiPan(); abbina(r.barre, y => quantita(y, poi), poi); };
+  };
+  document.getElementById('il').addEventListener('aggiorna', elenco);
+  elenco(); caricaInv().then(() => { if (location.hash === '#inventario' && pan.hidden) elenco(); });
+}
+setInterval(() => { if (!document.hidden && SESS && location.hash === '#inventario' && pan.hidden) caricaInv().then(() => { const e = document.querySelector('#il details[open]'); if (!e && pan.hidden && location.hash === '#inventario' && !document.getElementById('iq').value) { const b = document.getElementById('il'); if (b) b.dispatchEvent(new Event('aggiorna')); } }); }, 30000);
 function ferma() { if (flusso) { flusso.getTracks().forEach(t => t.stop()); flusso = null; } }
-function idDaCodice(s) { const m = /(?:#v\/)?([PL]\d{4}-[A-Z0-9-]+)/i.exec(s || ''); return m ? m[1].toUpperCase() : null; }
+function idDaCodice(s) { const m = /(?:^|#v\/)([PL]\d{4}-[A-Z0-9-]+)$/i.exec(s || ''); return m ? m[1].toUpperCase() : null; }
 // ---------- accesso e scelta sede ----------
 async function vLogin() {
   M().className = '';
@@ -490,8 +728,9 @@ function vAccount() {
 // ---------- Gestione (solo amministrazione) ----------
 const pan = document.getElementById('pan'), panc = document.getElementById('panc');
 function apriPan(html) { panc.innerHTML = html; pan.hidden = false; }
-function chiudiPan() { pan.hidden = true; panc.innerHTML = ''; }
-pan.addEventListener('mousedown', e => { if (e.target === pan) chiudiPan(); });
+let dopoPan = null;                        // cosa fare se il pannello si chiude toccando fuori (per esempio riaccendere il lettore)
+function chiudiPan() { pan.hidden = true; panc.innerHTML = ''; dopoPan = null; }
+pan.addEventListener('mousedown', e => { if (e.target === pan) { const f = dopoPan; chiudiPan(); if (f) f(); } });
 const campo = (id, et, v, tipo) => `<label class="f" for="${id}">${et}</label><input id="${id}" type="${tipo || 'text'}" value="${esc(v)}" autocomplete="off" ${tipo === 'email' ? 'autocapitalize="off" spellcheck="false"' : ''}>`;
 const val = id => document.getElementById(id).value;
 const erroreGest = e => (e.codice === 'non_autorizzato' ? 'Accesso scaduto: rientra' : e.message);
@@ -731,9 +970,9 @@ async function gStorico() {
 // ---------- smistamento viste ----------
 function render() {
   const h = location.hash.slice(1);
-  if (h !== 'scan') ferma();
+  if (h !== 'scan' && h !== 'inventario') ferma();
   chiudiPan();
-  const r = h.startsWith('v/') ? 'var' : h.startsWith('g') ? 'g' : (h || 'home');
+  const r = h.startsWith('v/') ? 'var' : inGestione(h) ? 'g' : (h || 'home');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
   M().className = '';
   if (!SESS || h === 'login') { vLogin(); return; }
@@ -745,6 +984,7 @@ function render() {
   else if (r === 'lista') vLista();
   else if (r === 'giacenze') vGiacenze();
   else if (r === 'scan') vScan();
+  else if (r === 'inventario') vInventario();
   else vHome();
   window.scrollTo(0, 0);
 }
@@ -756,9 +996,9 @@ window.addEventListener('hashchange', render);
 if (SESS && SEDE) caricaSedeLocale();
 aggiornaTesta(); render(); mostraSync();
 window.__t.boot = +(performance.now()).toFixed(1);        // ms dall'inizio della navigazione alla prima schermata
-(async () => { if (SESS && TOK) { await controllaVersione(); pull(); flush(); } })();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { controllaVersione(); pull(); flush(); } });
-window.addEventListener('online', () => { ritardo = 0; flush(); pull(); controllaVersione(); });
+(async () => { if (SESS && TOK) { await controllaVersione(); pull(); flush(); inviaX(); } })();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { controllaVersione(); pull(); flush(); inviaX(); } });
+window.addEventListener('online', () => { ritardo = 0; flush(); inviaX(); pull(); controllaVersione(); });
 setInterval(() => { if (!document.hidden) pull(); }, 60000);
 setInterval(() => { if (!document.hidden) controllaVersione(); }, VERSIONE_MS);
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
