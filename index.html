@@ -77,7 +77,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.11</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.12</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -96,7 +96,17 @@ const LS = {
 };
 const LOCALE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 // L'indirizzo del server non sta nel repository pubblico: arriva una volta con il link di attivazione (#api=...) e resta nel telefono.
-if (location.hash.startsWith('#api=')) { try { const u = decodeURIComponent(location.hash.slice(5)); if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) LS.set('api', u); } catch (e) {} history.replaceState(null, '', location.pathname + location.search); }
+// tollerante: spazi, punteggiatura o testo in più incollati con il link non bloccano l'attivazione; vale anche se l'app era già aperta nella scheda
+function attiva() {
+  let u = ''; try { u = decodeURIComponent(location.hash); } catch (e) { u = location.hash; }
+  if (!/^#\s*api=/.test(u)) return false;
+  const m = u.match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/);
+  if (m) LS.set('api', m[0]);
+  history.replaceState(null, '', location.pathname + location.search + '#');
+  return !!m;
+}
+attiva();
+window.addEventListener('hashchange', () => { if (attiva()) location.reload(); }, true);
 const API = CONFIG.API || LS.get('api', '');
 let SESS = LS.get('sess', null);          // {email, nome, ruolo, gestione, sedi:[{id,nome,area}], versione}
 let TOK = LS.get('tok', null);            // {t, exp}  (in locale t = «prova:<email>»)
@@ -256,16 +266,16 @@ const inGestione = h => h === 'g' || h.startsWith('g/');         // «giacenze»
 const inPagina = () => inGestione(location.hash.slice(1)) || location.hash === '#inventario';
 async function pull() {
   if (!SESS || !TOK || !SEDE) return;
-  const sede = SEDE, t = performance.now();
+  const sede = SEDE, t = performance.now(), eraVuoto = !CAT;
   try {
     const [c, s] = await Promise.all([CAT ? null : api('catalogo', {sede}), api('stato', {sede})]);
     window.__t.pull.push(Math.round(performance.now() - t));
     if (sede !== SEDE) return;                                   // nel frattempo si è cambiata sede
-    if (c && c.varianti) { CAT = c; LS.set('cat_' + sede, c); indicizza(); if (!inPagina()) render(); }
+    if (c && c.varianti) { CAT = c; LS.set('cat_' + sede, c); indicizza(); if (eraVuoto || !inPagina()) render(); }   // primo avvio: la schermata «scarico il catalogo» va sempre ridisegnata
     if (s && s.barre) { BARRE = s.barre; LS.set('barre', BARRE); }
     if (s && !inVolo && s.seq >= SEQ) { BASE = s.giacenze; SEQ = s.seq; LS.set('base_' + sede, BASE); LS.set('seq_' + sede, SEQ); aggiornaNumeri(); }
     ultimoErr = '';
-  } catch (e) { if (e.codice === 'non_autorizzato') accessoScaduto(); else if (e.codice === 'vietato') { await aggiornaDati(); } else ultimoErr = 'offline'; }
+  } catch (e) { if (e.codice === 'non_autorizzato') accessoScaduto(); else if (e.codice === 'vietato') { await aggiornaDati(); } else { ultimoErr = 'offline'; if (!CAT) erroreCatalogo(e); } }
   mostraSync();
 }
 /** Controllo versione del catalogo (apertura, ogni 5 minuti, ritorno nell'app): ricarica solo se è cambiata. */
@@ -278,8 +288,15 @@ async function controllaVersione() {
     if (r.versione !== VER) await aggiornaDati();
   } catch (e) { if (e.codice === 'non_autorizzato') accessoScaduto(); }
 }
+function erroreCatalogo(e) {
+  if (!SESS || !SEDE || CAT) return;
+  M().className = '';
+  M().innerHTML = `<div class="card"><h2>Catalogo non scaricato</h2><p class="mu">Controlla la connessione e riprova.</p><p class="mu" style="font-size:12px">${esc(e && e.message || '')}</p><button class="btn" id="riprova">Riprova</button></div>`;
+  document.getElementById('riprova').onclick = () => { M().innerHTML = '<div class="card">Primo avvio: scarico il catalogo…</div>'; pull(); };
+}
 let datiNuovi = false;
 async function aggiornaDati() {
+  const eraVuoto = !CAT;
   const s = await api('sessione');
   SESS = s; VER = s.versione; LS.set('sess', s); LS.set('ver', VER);
   if (!SESS.sedi.some(x => x.id === SEDE)) { SEDE = SESS.sedi.length === 1 ? SESS.sedi[0].id : null; LS.set('sede', SEDE); caricaSedeLocale(); }
@@ -288,6 +305,7 @@ async function aggiornaDati() {
     CAT = c; LS.set('cat_' + SEDE, c); indicizza();
   }
   aggiornaTesta();
+  if (eraVuoto && CAT) { render(); return; }                      // primo avvio: togliere «scarico il catalogo»
   if (location.hash === '#inventario') return;                   // non si ridisegna mentre si conta
   if (inPagina()) { datiNuovi = true; const b = document.getElementById('avviso'); if (b) b.hidden = false; }
   else render();
