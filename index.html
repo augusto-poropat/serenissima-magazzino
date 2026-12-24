@@ -77,7 +77,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.4</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -472,7 +472,7 @@ async function creaRilevatore() {
   await ZXingWASM.prepareZXingModule({overrides: {locateFile: (f, pre) => f.endsWith('.wasm') ? new URL('lib/' + f, location.href).href : pre + f}, fireImmediately: true});
   const cv = document.createElement('canvas'), cx = cv.getContext('2d', {willReadFrequently: true});
   const opz = {formats: ['QRCode', 'DataMatrix', 'EAN13', 'EAN8', 'UPCA', 'Code128', 'Code39', 'ITF'], tryHarder: true, maxNumberOfSymbols: 4};
-  return rilevatore = {detect: async vid => {
+  return rilevatore = {zx: true, detect: async vid => {
     const w = vid.videoWidth, h = vid.videoHeight; if (!w || !h) return [];
     const k = Math.min(1, 1280 / Math.max(w, h)); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
     cx.drawImage(vid, 0, 0, cv.width, cv.height);
@@ -487,9 +487,11 @@ async function leggi(vid, sm, letto) {
     const det = await creaRilevatore();
     if (!flusso || !flusso.active) flusso = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment', width: {ideal: 1920}, height: {ideal: 1080}}});
     if (mio !== giroN || !vid.isConnected) { if (!document.querySelector('video')) ferma(); return false; }
+    try { const tr = flusso.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};   // messa a fuoco continua dove il telefono la offre
+      if ((cap.focusMode || []).includes('continuous')) await tr.applyConstraints({advanced: [{focusMode: 'continuous'}]}); } catch (e) {}
     vid.srcObject = flusso; await vid.play();
   } catch (e) { sm.textContent = 'Lettore non disponibile (' + e.message + '): scrivi il codice qui sotto.'; return false; }
-  sm.textContent = 'Inquadra il codice a barre o il QR…';
+  sm.textContent = 'Inquadra il codice a barre o il QR (' + (rilevatore.zx ? 'lettore B' : 'lettore A') + ')…';
   let prima = '';
   const giro = async () => {
     if (mio !== giroN || !flusso || !vid.isConnected) return;
@@ -513,7 +515,8 @@ function daTesto(v) {
 }
 function vScan() {
   M().innerHTML = `<div class="card"><h2>Scansiona</h2><video id="vid" playsinline muted></video><div class="mu" id="sm" style="margin-top:8px"></div>
-    <input id="cman" type="text" style="margin-top:10px" placeholder="Oppure scrivi il codice a barre" autocomplete="off" enterkeyhint="go"></div>
+    <input id="cman" type="text" style="margin-top:10px" placeholder="Oppure scrivi il codice a barre" autocomplete="off" enterkeyhint="go">
+    <button class="btn sec" id="altlet" style="margin-top:10px">Non legge? Prova l'altro lettore</button></div>
     <div class="card mu">Va bene il QR del ripiano o il codice a barre della confezione. Se il codice a barre è nuovo, l'app ti chiede di quale prodotto è.</div>`;
   const vid = document.getElementById('vid'), sm = document.getElementById('sm');
   const letto = r => {
@@ -521,6 +524,7 @@ function vScan() {
     if (id) { location.hash = '#v/' + id; return; }
     abbina(r.barre, x => { if (x.id) location.hash = '#v/' + x.id; else { toast('Segnato tra i codici da abbinare', true); leggi(vid, sm, letto); } }, () => leggi(vid, sm, letto));
   };
+  document.getElementById('altlet').onclick = () => { LS.set('forza_zxing', !LS.get('forza_zxing', false)); rilevatore = null; leggi(vid, sm, letto); };
   document.getElementById('cman').onchange = e => { const r = daTesto(e.target.value); if (r) letto(r); else toast('Codice a barre non valido: controlla le cifre', true); };
   leggi(vid, sm, letto);
 }
@@ -1002,7 +1006,11 @@ window.addEventListener('online', () => { ritardo = 0; flush(); inviaX(); pull()
 setInterval(() => { if (!document.hidden) pull(); }, 60000);
 setInterval(() => { if (!document.hidden) controllaVersione(); }, VERSIONE_MS);
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  const c0 = !!navigator.serviceWorker.controller;   // versione nuova pubblicata: la pagina si ricarica da sola una volta
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (c0 && !sessionStorage.getItem('ricaricata')) { sessionStorage.setItem('ricaricata', '1'); location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then(x => x.update()).catch(() => {});
+}
 </script>
 </body>
 </html>
