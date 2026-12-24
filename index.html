@@ -77,7 +77,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.4</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.5</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -579,9 +579,9 @@ function abbina(k, fatto, annullato) {
   document.getElementById('ab_x').onclick = () => { chiudiPan(); if (annullato) annullato(); };
   q.focus();
 }
-// ---------- inventario: si conta zona per zona, l'app somma le zone ----------
+// ---------- inventario: un magazzino unico per sede; ogni persona che conta ha il suo nome (campo «zona» del foglio), l'app somma le persone ----------
 const nomeInv = () => 'Inventario ' + new Date(Date.now() - 60 * 864e5).getFullYear();     // fino a fine febbraio vale per l'anno appena chiuso
-const ZONE = ['Magazzino', 'Sterilizzazione', 'Studio 1', 'Studio 2', 'Studio 3', 'Studio 4', 'Reception'];
+const ZONE = [];
 const rigaC = x => [x.zona, x.codice, x.barcode, x.descrizione, x.q, SESS.email.split('@')[0]];
 let INV = {sede: null, nome: '', righe: []};
 /** {zona: {chiave: {sotto: quantità}}}: vale l'ultimo numero per zona e prodotto; i codici abbinati dopo il conteggio si sommano al loro prodotto. */
@@ -605,11 +605,12 @@ async function caricaInv() {
   try { const r = await api('conteggi', {sede, inventario: nome}); if (sede === SEDE && n === CODAX.length && !inVoloX) { INV.righe = r.righe; LS.set('inv_' + sede + '_' + nome, r.righe); } } catch (e) { if (e.codice === 'non_autorizzato') accessoScaduto(); }
 }
 function vInventario() {
-  const zona = LS.get('zona_' + SEDE, ''), mie = LS.get('zone_' + SEDE, []);
+  const zona = LS.get('chi_' + SEDE, ''), mie = LS.get('chi_l_' + SEDE, []);
   if (INV.sede !== SEDE) INV = {sede: SEDE, nome: nomeInv(), righe: LS.get('inv_' + SEDE + '_' + nomeInv(), [])};
   const zone = [...new Set(ZONE.concat(mie, INV.righe.map(r => r[0]), zona ? [zona] : []))];
   M().innerHTML = `<div class="card"><h2>${esc(nomeInv())} · ${esc((sedeObj() || {}).nome || '')}</h2>
-    <label class="f" for="iz">In quale zona sei?</label><select class="f" id="iz"><option value="">Scegli…</option>${zone.map(z => `<option ${z === zona ? 'selected' : ''}>${esc(z)}</option>`).join('')}<option value="+">Altra zona…</option></select></div>
+    <p class="mu">Si conta tutto quello che c'è in studio, in un unico totale. Se contate in più persone, ognuna sceglie il proprio nome: l'app somma i vostri numeri.</p>
+    <label class="f" for="iz">Chi sta contando?</label><select class="f" id="iz"><option value="">Scegli il tuo nome…</option>${zone.map(z => `<option ${z === zona ? 'selected' : ''}>${esc(z)}</option>`).join('')}<option value="+">Aggiungi il mio nome…</option></select></div>
   <div id="ic" ${zona ? '' : 'hidden'}><div class="card"><video id="vid" playsinline muted hidden></video><div class="mu" id="sm"></div>
     <button class="btn" id="ib">Scansiona</button>
     <input id="iq" type="search" style="margin-top:10px" placeholder="Oppure scrivi nome o codice a barre" autocomplete="off" enterkeyhint="go"><div id="ir"></div></div></div>
@@ -617,8 +618,8 @@ function vInventario() {
   const vid = document.getElementById('vid'), sm = document.getElementById('sm'), iq = document.getElementById('iq'), ir = document.getElementById('ir');
   document.getElementById('iz').onchange = e => {
     let z = e.target.value;
-    if (z === '+') { z = (prompt('Nome della zona (per esempio «Studio 5»)') || '').replace(/[\s€]+/g, ' ').replace(/^[\s=+]+/, '').trim().slice(0, 40); z = zone.find(x => norm(x) === norm(z)) || z; if (z) LS.set('zone_' + SEDE, [...new Set(mie.concat(z))]); }
-    LS.set('zona_' + SEDE, z); ferma(); vInventario();
+    if (z === '+') { z = (prompt('Il tuo nome (per esempio «Giulia»)') || '').replace(/[\s€]+/g, ' ').replace(/^[\s=+]+/, '').trim().slice(0, 40); z = zone.find(x => norm(x) === norm(z)) || z; if (z) LS.set('chi_l_' + SEDE, [...new Set(mie.concat(z))]); }
+    LS.set('chi_' + SEDE, z); ferma(); vInventario();
   };
   const accendi = async () => { document.getElementById('ib').hidden = true; vid.hidden = false; if (!await leggi(vid, sm, letto) && vid.isConnected && !flusso) { vid.hidden = true; } };
   const riprendi = () => { elenco(); if (!vid.hidden && vid.isConnected) leggi(vid, sm, letto); };
@@ -639,12 +640,12 @@ function vInventario() {
   iq.onkeydown = e => { if (e.key !== 'Enter') return; const r = daTesto(iq.value); if (r) { e.preventDefault(); iq.value = ''; ir.innerHTML = ''; letto(r); } };
   const elenco = () => {
     const el = document.getElementById('il'); if (!el) return;
-    const s = sommaConteggi(righeInv(), BARRE), z = LS.get('zona_' + SEDE, ''), qui = Object.entries(s.perZona[z] || {}).filter(x => x[1] > 0).reverse();
+    const s = sommaConteggi(righeInv(), BARRE), z = LS.get('chi_' + SEDE, ''), qui = Object.entries(s.perZona[z] || {}).filter(x => x[1] > 0).reverse();
     const nome = k => { const i = s.info[k], x = IDX[i.codice]; return x ? [breve(x.p), x.v + ' · ' + x.id] : [i.descr || i.codice || i.barcode, 'da abbinare' + (i.barcode ? ' · ' + i.barcode : '')]; };
     const contati = Object.keys(s.tot).filter(k => s.tot[k] > 0 || s.info[k].codice), daAb = Object.keys(BARRE).filter(b => !BARRE[b][0]);
     const mancano = CAT.varianti.filter(x => aScaffale(x) && !(x.id in s.tot));
-    el.innerHTML = `${z ? `<div class="card"><h3 style="margin-top:0">Contati qui: ${qui.length}</h3>${qui.map(([k, n]) => `<div class="riga sc" data-m="${esc(k)}"><div class="t"><div class="n">${esc(nome(k)[0])}</div><div class="mu">${esc(nome(k)[1])}${s.tot[k] !== n ? ' · in tutta la sede ' + s.tot[k] : ''}</div></div><span class="g">${n}</span></div>`).join('') || '<div class="mu">Ancora niente in questa zona</div>'}</div>` : ''}
-      <div class="card"><h3 style="margin-top:0">Tutta la sede</h3><div class="mu">${contati.length} prodotti contati in ${Object.keys(s.perZona).length} zone. Prodotti a scorta non ancora contati: <b>${mancano.length}</b>.</div>
+    el.innerHTML = `${z ? `<div class="card"><h3 style="margin-top:0">Contati da ${esc(z)}: ${qui.length}</h3>${qui.map(([k, n]) => `<div class="riga sc" data-m="${esc(k)}"><div class="t"><div class="n">${esc(nome(k)[0])}</div><div class="mu">${esc(nome(k)[1])}${s.tot[k] !== n ? ' · totale sede ' + s.tot[k] : ''}</div></div><span class="g">${n}</span></div>`).join('') || '<div class="mu">Non hai ancora contato niente</div>'}</div>` : ''}
+      <div class="card"><h3 style="margin-top:0">Tutta la sede</h3><div class="mu">${contati.length} prodotti contati da ${Object.keys(s.perZona).length} ${Object.keys(s.perZona).length === 1 ? 'persona' : 'persone'}. Prodotti a scorta non ancora contati: <b>${mancano.length}</b>.</div>
         <details><summary class="mu" style="padding:8px 0">Mostra quelli non contati</summary>${mancano.map(rigaVar).join('')}</details>
         ${daAb.length ? `<details><summary class="mu" style="padding:8px 0">Codici a barre da abbinare (tutte le sedi): ${daAb.length}</summary>${daAb.map(b => `<div class="riga sc" data-ab="${esc(b)}"><div class="t"><div class="n">${esc(BARRE[b][1] || b)}</div><div class="mu">${esc(b)}</div></div></div>`).join('')}</details>` : ''}
         <button class="btn sec" id="icp" style="margin-top:10px">Copia la tabella dell'inventario</button>
@@ -666,11 +667,12 @@ function vInventario() {
     };
   };
   const quantita = (r, poi) => {
-    const x = IDX[r.id], z = LS.get('zona_' + SEDE, ''), k = r.id || (r.barre ? 'B:' + r.barre : 'D:' + norm(r.descr)), gia = (sommaConteggi(righeInv(), BARRE).perZona[z] || {})[k];
+    const x = IDX[r.id], z = LS.get('chi_' + SEDE, ''), k = r.id || (r.barre ? 'B:' + r.barre : 'D:' + norm(r.descr)), sc = sommaConteggi(righeInv(), BARRE), gia = (sc.perZona[z] || {})[k], altri = Object.keys(sc.perZona).filter(a => a !== z && sc.perZona[a][k] > 0).map(a => a + ' ' + sc.perZona[a][k]);
     if (r.id && !x) { alert('Il prodotto ' + r.id + ' non è nel catalogo di questa sede.'); poi(); return; }
     apriPan(`<h2>${esc(x ? breve(x.p) : r.descr || r.barre)}</h2><p>${x ? `<b>${esc(x.v)}</b><br><span class="mu">Confezione: ${esc(x.c)} · ${esc(x.id)}</span>` : '<span class="bad">da abbinare</span>'}</p>
-      ${gia != null ? `<p class="bad" style="font-size:14px">In questa zona ce ne sono già ${gia}: scrivi il totale della zona</p>` : ''}
-      <label class="f" for="qq">Confezioni chiuse in «${esc(z)}»</label><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
+      ${altri.length ? `<p class="mu" style="font-size:14px">Già contati da altri: ${esc(altri.join(', '))}. Scrivi solo quelli che hai contato tu, senza ricontare i loro.</p>` : ''}
+      ${gia != null ? `<p class="bad" style="font-size:14px">Ne hai già contati ${gia}: scrivi il tuo totale aggiornato</p>` : ''}
+      <label class="f" for="qq">Confezioni chiuse contate da ${esc(z)}</label><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
       <div class="err" id="qe"></div><button class="btn" id="qs">Salva</button>
       ${r.barre && x ? '<button class="btn sec" id="qa" style="margin-top:10px">Non è questo prodotto</button>' : ''}<button class="btn sec" id="qx" style="margin-top:10px">Annulla</button>`);
     const i = document.getElementById('qq');
