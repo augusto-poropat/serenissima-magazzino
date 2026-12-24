@@ -78,7 +78,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.17</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.18</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -129,6 +129,19 @@ const maiusc = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
 // marche note per prodotto (marche.json, nessun prezzo): {"P0002": {"tipo": "...", "marche": ["..."]}}; «tipo» sostituisce un nome di catalogo che è l'acquisto futuro, non quello di oggi
 let MARCHE = LS.get('marche', {});
 fetch('marche.json', {cache: 'no-cache'}).then(r => r.ok ? r.json() : null).then(j => { if (j) { MARCHE = j; LS.set('marche', j); indicizza(); } }).catch(() => {});
+// impianti e componenti JD (jd.json, nessun prezzo): {ref: {REF: [descrizione, tipo]}, gtin: {GTIN14: REF}}. Si contano come righe senza codice di catalogo:
+// descrizione «JD: REF» per gli articoli in elenco, «IMP: marca · codice · descrizione» per quelli scritti a mano.
+let JD = LS.get('jd', {ref: {}, gtin: {}});
+fetch('jd.json', {cache: 'no-cache'}).then(r => r.ok ? r.json() : null).then(j => { if (j && j.ref) { JD = j; LS.set('jd', j); } }).catch(() => {});
+/** REF JD da ciò che legge il lettore: il REF scritto nel codice (anche con «ç» o spazi in fondo) o il GTIN di un GS1/EAN. */
+function jdDa(raw) {
+  const s = String(raw || '').replace(/^\][A-Za-z]\d/, '').replace(/[çÇ\s]/g, '').replace(/:+$/, '').toUpperCase().replace(/^(\d+)\.0$/, '$1');
+  if (JD.ref[s]) return s;
+  const m = /^\(?01\)?(\d{14})/.exec(s) || /^(\d{13,14})$/.exec(s);
+  return m && JD.gtin[m[1].padStart(14, '0')] || null;
+}
+const impNome = d => { d = String(d || ''); if (d.startsWith('JD: ')) { const r = d.slice(4), x = JD.ref[r]; return {ref: r, marca: 'JD', descr: x ? x[0] : r, tipo: x ? x[1] : ''}; }
+  if (d.startsWith('IMP: ')) { const [marca, ref, ...t] = d.slice(5).split(' · '); return {ref: ref || '', marca: marca || '', descr: t.join(' · ') || ref || '', tipo: 'scritto a mano', altro: true}; } return null; };
 const infoMarche = id => { const a = MARCHE[id] || {}, b = MARCHE[String(id).slice(0, 5)] || {}; return {marche: a.marche || b.marche || [], tipo: a.tipo || b.tipo || '', q: b.q || ''}; };
 const prevista = id => infoMarche(id).marche[0] || '';
 // ricerca a mano: catalogo, tipo, marche note e nomi commerciali delle fatture; parole in qualsiasi ordine, senza accenti, un errore di battitura sulle parole lunghe
@@ -486,6 +499,7 @@ function chiaveBarre(raw) {
   let m = /^\(?01\)?(\d{14})/.exec(s) || /^https?:\/\/.*\/01\/(\d{14})/i.exec(s);
   if (m && cifraOk(m[1])) return m[1];
   if (/^(\d{8}|\d{12,14})$/.test(s)) return cifraOk(s) ? s.padStart(14, '0') : null;
+  if (/^\d{2}-\d{2}-\d{2}-[A-Za-z0-9]+$/.test(s)) return null;               // lotto degli impianti JD (es. 01-08-26-75126U)
   if (/^\((10|11|17|21)\)/.test(s) || /^(11|17)\d{6}(10|11|17|21|$)/.test(s)) return null;
   if (s[0] === '+') {
     if (!/^\+[A-Za-z]/.test(s)) return null;                                   // HIBC secondario: solo lotto e scadenza
@@ -533,20 +547,66 @@ async function leggi(vid, sm, letto) {
     if (mio !== giroN || !flusso || !vid.isConnected) return;
     try {
       const c = (await rilevatore.detect(vid)).map(x => x.rawValue);
+      const jd = c.map(jdDa).find(Boolean);
+      if (jd) { if (prima === 'jd:' + jd) { giroN++; if (navigator.vibrate) navigator.vibrate(60); letto({jd}); return; } prima = 'jd:' + jd; setTimeout(giro, 90); return; }
       const id = c.map(idDaCodice).find(Boolean), k = c.map(chiaveBarre).filter(Boolean).sort((a, b) => /^\d{14}$/.test(b) - /^\d{14}$/.test(a))[0];
       if (mio !== giroN) return;
       const ora = id ? 'id:' + id : k || '';
       if (ora && ora === prima) { giroN++; if (navigator.vibrate) navigator.vibrate(60); letto(id ? {id} : {barre: k}); return; }   // due letture uguali di fila: niente errori di lettura
-      if (c.length && !ora) sm.textContent = 'Questo è il lotto o la scadenza: inquadra l\'altro codice della confezione.';
+      if (c.length && !ora) sm.textContent = 'Questo è il lotto o la scadenza: inquadra l\'altro codice della confezione (sugli impianti, quello accanto a REF).';
       prima = ora;
     } catch (e) {}
     setTimeout(giro, 90);
   };
   giro(); return true;
 }
+/** Impianti e componenti: si inquadra la scatola o si cerca il REF; un articolo che non è in elenco si scrive a mano (marca, codice, descrizione). */
+function impianti(poi) {
+  apriPan(`<h2>🦷 Impianti e componenti</h2><p class="mu" style="font-size:14px">Inquadra il codice sulla scatola: l'app riconosce l'articolo JD. Se non lo legge, cerca il codice o la misura qui sotto.</p>
+    <video id="jvid" playsinline muted hidden></video><div class="mu" id="jsm"></div><button class="btn" id="jb">Scansiona la scatola</button>
+    <input id="jq" type="search" style="margin-top:10px;border:2px solid var(--pr)" placeholder="Cerca: codice REF, nome o misura" autocomplete="off"><div id="jr"></div>
+    <button class="btn sec" id="jal" style="margin-top:10px">Non è nell'elenco: scrivilo a mano</button><button class="btn sec" id="jx" style="margin-top:10px">Chiudi</button>`);
+  const fine = () => { ferma(); chiudiPan(); poi(); }, vai = o => { ferma(); chiudiPan(); contaImp(o, poi); };
+  document.getElementById('jx').onclick = fine;
+  document.getElementById('jb').onclick = () => { const v = document.getElementById('jvid'); document.getElementById('jb').hidden = true; v.hidden = false;
+    leggi(v, document.getElementById('jsm'), y => { if (y.jd) vai({ref: y.jd}); else { document.getElementById('jsm').textContent = 'Questo codice non è di un articolo JD in elenco: inquadra il codice accanto a REF, oppure cercalo qui sotto.'; setTimeout(() => document.getElementById('jb')?.click(), 1500); document.getElementById('jb').hidden = false; v.hidden = true; } }); };
+  const jq = document.getElementById('jq'), jr = document.getElementById('jr');
+  jq.oninput = () => {
+    const t = norm(jq.value).replace(/[çÇ]/g, '').replace(/(\d),(\d)/g, '$1.$2').split(/\s+/).filter(Boolean); if (!t.length || jq.value.trim().length < 2) { jr.innerHTML = ''; return; }
+    const d = jdDa(jq.value), l = d ? [d] : Object.keys(JD.ref).filter(r => { const h = norm(r + ' ' + JD.ref[r].join(' ')); return t.every(w => h.includes(w)); }).slice(0, 25);
+    jr.innerHTML = l.map(r => `<div class="riga sc" data-j="${esc(r)}"><div class="t"><div class="n">${esc(JD.ref[r][0])}</div><div class="mu">${esc(r)} · ${esc(JD.ref[r][1])}</div></div></div>`).join('') || '<div class="mu" style="padding:8px 0">Nessun articolo JD trovato</div>';
+    jr.querySelectorAll('[data-j]').forEach(e => e.onclick = () => vai({ref: e.dataset.j}));
+  };
+  document.getElementById('jal').onclick = () => vai({altro: {}});
+}
+/** Quantità di un impianto o componente: {ref} JD in elenco, oppure {altro: {marca, ref, descr}} scritto a mano. */
+function contaImp(o, poi) {
+  const a = o.altro, x = a ? null : JD.ref[o.ref];
+  const dI = () => a ? 'IMP: ' + [document.getElementById('jm').value, document.getElementById('jc').value.replace(/[çÇ\s]/g, '').replace(/:+$/, '').toUpperCase(), document.getElementById('jd').value].map(v => v.replace(/\s+/g, ' ').replace(/ · /g, ' ').trim()).join(' · ') : 'JD: ' + o.ref;
+  const z = chi(), sc = sommaConteggi(righeInv(), BARRE), k0 = a && !a.ref ? '' : 'D:' + norm(a ? 'IMP: ' + [a.marca, a.ref, a.descr].join(' · ') : 'JD: ' + o.ref);
+  const gia = k0 ? (sc.perZona[z] || {})[k0] : null, altri = k0 ? Object.keys(sc.perZona).filter(w => w !== z).reduce((t, w) => t + (sc.perZona[w][k0] || 0), 0) : 0;
+  apriPan(`<h2>${a ? 'Articolo scritto a mano' : esc(x ? x[0] : o.ref)}</h2>
+    ${a ? `<label class="f" for="jm">Marca</label><input id="jm" type="text" value="${esc(a.marca || '')}"><label class="f" for="jc">Codice (REF) sulla scatola</label><input id="jc" type="text" value="${esc(a.ref || '')}"><label class="f" for="jd">Descrizione e misura</label><input id="jd" type="text" value="${esc(a.descr || '')}">`
+      : `<p><span style="display:inline-block;padding:4px 8px;border-radius:8px;background:#eef4f6;color:#14212b">JD · <b>${esc(o.ref)}</b></span><br><span class="mu">${esc(x ? x[1] : '')}</span></p>`}
+    ${altri ? `<p class="mu" style="font-size:14px">Già contati con altri telefoni: ${altri}. Scrivi solo quelli che hai contato tu.</p>` : ''}
+    ${gia != null ? `<p class="bad" style="font-size:14px">Con questo telefono ne hai già contati ${gia}: scrivi il totale aggiornato</p>` : ''}
+    <label class="f" for="qq">Pezzi</label><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
+    <div class="err" id="qe"></div><button class="btn" id="qs">Salva</button><button class="btn sec" id="qx" style="margin-top:10px">Annulla</button>`);
+  const qq = document.getElementById('qq');
+  document.getElementById('qm').onclick = () => { qq.value = Math.max(0, (parseInt(qq.value, 10) || 0) - 1); };
+  document.getElementById('qp').onclick = () => { qq.value = (parseInt(qq.value, 10) || 0) + 1; };
+  document.getElementById('qx').onclick = () => { chiudiPan(); poi(); };
+  document.getElementById('qs').onclick = () => {
+    const q = parseInt(qq.value, 10), e = document.getElementById('qe');
+    if (!(q >= 0 && q <= 9999)) { e.textContent = 'Scrivi un numero da 0 a 9999'; return; }
+    if (a && (!document.getElementById('jm').value.trim() || !document.getElementById('jc').value.trim())) { e.textContent = 'Scrivi almeno marca e codice'; return; }
+    accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: '', barcode: '', descrizione: dI().slice(0, 120), q});
+    chiudiPan(); toast('Salvato', true); poi();
+  };
+}
 /** Testo scritto a mano o da una pistola lettore: restituisce {id}, {barre} o null (= è una ricerca per nome). */
 function daTesto(v) {
-  v = String(v).trim(); const id = idDaCodice(v); if (id && IDX[id]) return {id};
+  v = String(v).trim(); const jd = jdDa(v); if (jd) return {jd}; const id = idDaCodice(v); if (id && IDX[id]) return {id};
   const k = chiaveBarre(v); return k && (BARRE[k] || /^\d{14}$/.test(k) || k[0] === '+') ? {barre: k} : null;
 }
 function vScan() {
@@ -556,6 +616,7 @@ function vScan() {
     <div class="card mu">Va bene il QR del ripiano o il codice a barre della confezione. Se il codice a barre è nuovo, l'app ti chiede di quale prodotto è.</div>`;
   const vid = document.getElementById('vid'), sm = document.getElementById('sm');
   const letto = r => {
+    if (r.jd) { toast('Impianto o componente JD ' + r.jd + ': contalo dall\'inventario', true); leggi(vid, sm, letto); return; }
     const id = r.id || (BARRE[r.barre] || [])[0];
     if (id) { location.hash = '#v/' + id; return; }
     abbina(r.barre, x => { if (x.id) location.hash = '#v/' + x.id; else { toast('Segnato tra i codici da abbinare', true); leggi(vid, sm, letto); } }, () => leggi(vid, sm, letto));
@@ -712,18 +773,21 @@ function vInventario() {
   <div id="ic"><div class="card"><video id="vid" playsinline muted hidden></video><div class="mu" id="sm"></div>
     <button class="btn" id="ib">Scansiona</button>
     <input id="iq" type="search" style="margin-top:10px;border:2px solid var(--pr)" placeholder="Cerca a mano: nome, marca o codice" autocomplete="off" enterkeyhint="go"><div id="ir"></div>
-    <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sec" id="inl1" style="flex:1;font-size:14px">Il codice non si legge</button><button class="btn sec" id="inl2" style="flex:1;font-size:14px">Il codice non c'è</button></div></div></div>
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sec" id="inl1" style="flex:1;font-size:14px">Il codice non si legge</button><button class="btn sec" id="inl2" style="flex:1;font-size:14px">Il codice non c'è</button></div>
+    <button class="btn sec" id="iimp" style="margin-top:10px">🦷 Impianti e componenti</button></div></div>
   <div id="il"></div>`;
   const vid = document.getElementById('vid'), sm = document.getElementById('sm'), iq = document.getElementById('iq'), ir = document.getElementById('ir');
   const accendi = async () => { document.getElementById('ib').hidden = true; vid.hidden = false; if (!await leggi(vid, sm, letto) && vid.isConnected && !flusso) { vid.hidden = true; } };
   const riprendi = () => { elenco(); if (!vid.hidden && vid.isConnected) leggi(vid, sm, letto); };
   const letto = r => {
     const b = r.barre && BARRE[r.barre];
-    if (r.id) quantita(r, riprendi);
+    if (r.jd) contaImp({ref: r.jd}, riprendi);
+    else if (r.id) quantita(r, riprendi);
     else if (b) quantita(b[0] ? {id: b[0], barre: r.barre} : {barre: r.barre, descr: b[1]}, riprendi);
     else abbina(r.barre, x => quantita(x, riprendi), riprendi, true);
   };
   document.getElementById('ib').onclick = accendi;
+  document.getElementById('iimp').onclick = () => { ferma(); vid.hidden = true; document.getElementById('ib').hidden = false; impianti(riprendi); };
   ['inl1', 'inl2'].forEach(b => document.getElementById(b).onclick = () => { iq.placeholder = 'Cerca il prodotto per nome e contalo: il codice si riprende dopo'; iq.focus(); iq.scrollIntoView({block: 'center'}); });
   iq.oninput = () => {
     const l = trovaVar(iq.value, 20);
@@ -736,7 +800,7 @@ function vInventario() {
   const elenco = () => {
     const el = document.getElementById('il'); if (!el) return;
     const s = sommaConteggi(righeInv(), BARRE), z = chi(), qui = Object.entries(s.perZona[z] || {}).filter(x => x[1] > 0).reverse();
-    const nome = k => { const i = s.info[k], x = IDX[i.codice]; return x ? [breve(x.p), (i.marca ? i.marca + (i.pz ? ' ' + i.pz + ' pz' : '') + ' · ' : '') + x.v + ' · ' + x.id] : [i.descr || i.codice || i.barcode, 'da abbinare' + (i.barcode ? ' · ' + i.barcode : '')]; };
+    const nome = k => { const i = s.info[k], x = IDX[i.codice], im = !i.codice && impNome(i.descr); if (im) return [im.descr, im.marca + ' · ' + im.ref + (im.tipo ? ' · ' + im.tipo : '')]; return x ? [breve(x.p), (i.marca ? i.marca + (i.pz ? ' ' + i.pz + ' pz' : '') + ' · ' : '') + x.v + ' · ' + x.id] : [i.descr || i.codice || i.barcode, 'da abbinare' + (i.barcode ? ' · ' + i.barcode : '')]; };
     const contati = Object.keys(s.tot).filter(k => s.tot[k] > 0 || s.info[k].codice), daAb = Object.keys(BARRE).filter(b => !BARRE[b][0]);
     const mancano = CAT.varianti.filter(x => !(x.id in s.totP));   // inventario: tutto il catalogo della sede, non solo i prodotti a scorta
     const conB = new Set(Object.values(BARRE).map(v => v[0]).filter(Boolean)), senzaB = contati.filter(k => s.info[k].codice && !conB.has(s.info[k].codice)).filter((k, i, a) => a.findIndex(j => s.info[j].codice === s.info[k].codice) === i);
@@ -755,7 +819,7 @@ function vInventario() {
         ${senzaB.length ? `<details><summary class="mu" style="padding:8px 0">Contati senza codice a barre, da riprendere: ${senzaB.length}</summary>${senzaB.map(k => rigaInv(IDX[s.info[k].codice])).join('')}</details>` : ''}
         <button class="btn sec" id="icp" style="margin-top:10px">Copia la tabella dell'inventario</button>
         ${SESS.ruolo !== 'operatore' ? '<button class="btn sec" id="ich" style="margin-top:10px">Porta i totali nelle giacenze</button>' : ''}</div>`;
-    el.querySelectorAll('[data-m]').forEach(e => e.onclick = () => { const i = s.info[e.dataset.m]; quantita(i.codice ? {id: i.codice, marca: i.marca, pz: i.pz} : {barre: i.barcode, descr: i.descr}, riprendi); });
+    el.querySelectorAll('[data-m]').forEach(e => e.onclick = () => { const i = s.info[e.dataset.m], im = !i.codice && impNome(i.descr); if (im) { contaImp(im.altro ? {altro: im} : {ref: im.ref}, riprendi); return; } quantita(i.codice ? {id: i.codice, marca: i.marca, pz: i.pz} : {barre: i.barcode, descr: i.descr}, riprendi); });
     el.querySelectorAll('[data-c]').forEach(e => e.onclick = () => quantita({id: e.dataset.c, scan: true}, riprendi));
     el.querySelectorAll('[data-no]').forEach(b => b.onclick = ev => {   // prodotto che la sede non ha: conteggio 0 di chi conta, esce dalle liste
       ev.stopPropagation(); const z = chi();
@@ -765,7 +829,8 @@ function vInventario() {
     el.querySelectorAll('[data-ab]').forEach(e => e.onclick = () => abbina(e.dataset.ab, riprendi, riprendi));
     document.getElementById('icp').onclick = async () => {
       const pul = v => String(v).replace(/[\t\n]/g, ' ');
-      const txt = [['Sede', 'Codice', 'Prodotto', 'Marca', 'Pezzi per scatola', 'Variante', 'Confezione', 'Codice a barre', 'Totale']].concat(contati.sort().map(k => { const i = s.info[k], x = IDX[i.codice];
+      const txt = [['Sede', 'Codice', 'Prodotto', 'Marca', 'Pezzi per scatola', 'Variante', 'Confezione', 'Codice a barre', 'Totale']].concat(contati.sort().map(k => { const i = s.info[k], x = IDX[i.codice], im = !i.codice && impNome(i.descr);
+        if (im) return [(sedeObj() || {}).nome || SEDE, im.ref, im.descr, im.marca, 1, im.tipo, 'pezzo', '', s.tot[k]];
         return [(sedeObj() || {}).nome || SEDE, i.codice, x ? x.p0 || x.p : i.descr, i.marca || '', i.pz || '', x ? x.v : 'da abbinare', x ? x.c : '', i.codice ? Object.keys(BARRE).filter(b => BARRE[b][0] === i.codice && chiaveM(i.codice, marcaDi(BARRE[b][1]), datiM(BARRE[b][1]).pz) === k).join(' ') : i.barcode, s.tot[k]]; })).map(r => r.map(pul).join('\t')).join('\n');
       try { await navigator.clipboard.writeText(txt); toast('Copiata: incollala in un foglio di calcolo', true); } catch (e) { prompt('Copia la tabella:', txt); }
     };
@@ -823,6 +888,7 @@ function vInventario() {
       const qv = document.getElementById('qvid'), qsm = document.getElementById('qsm'); qb.hidden = true; qv.hidden = false;
       leggi(qv, qsm, y => {
         const k = y.barre, v = k && BARRE[k];
+        if (y.jd) { qsm.textContent = 'Questo è un articolo JD (' + y.jd + '), non questo prodotto.'; return; }
         if (!k) { qsm.textContent = 'Questo è un QR del ripiano: inquadra il codice della confezione.'; return; }
         if (v && v[0] && v[0] !== r.id) { qsm.innerHTML = '<span class="bad">Questo codice è già di ' + esc(v[0]) + ' (' + esc(v[1] || '') + '). Se è sbagliato, scansionalo dalla pagina e premi «Non è questo prodotto».</span>'; }
         else { if (!v || v[0] !== r.id) salvaBarre(k, r.id, dm); r.barre = k; qsm.textContent = v && v[0] === r.id ? 'Codice ' + k + ' confermato: era già di questo prodotto.' : 'Codice ' + k + ' aggiunto a questo prodotto.'; }
@@ -908,7 +974,7 @@ async function gAbbinare() {
   const sedi = SESS.sedi, inv = nomeInv(), fuoriL = [];
   for (const s of sedi) {
     try { const r = await api('conteggi', {sede: s.id, inventario: inv}), ult = {};
-      r.righe.forEach(([zona, codice, barcode, descr, q]) => { if (!codice && !barcode && descr) ult[zona + '\u0001' + descr] = {sede: s, zona, descr, q}; });
+      r.righe.forEach(([zona, codice, barcode, descr, q]) => { if (!codice && !barcode && descr && !impNome(descr)) ult[zona + '\u0001' + descr] = {sede: s, zona, descr, q}; });
       Object.values(ult).forEach(x => { if (x.q > 0) fuoriL.push(x); });
     } catch (e) { if (e.codice === 'non_autorizzato') { accessoScaduto(); return; } }
   }
