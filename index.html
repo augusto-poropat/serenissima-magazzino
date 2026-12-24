@@ -77,7 +77,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.14</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.15</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -794,10 +794,10 @@ function vInventario() {
     apriPan(`<h2>${esc(x ? breve(x.p) : r.descr || r.barre)}</h2><p>${x ? `<b>${esc(x.v)}</b>${r.id ? `<br><span style="display:inline-block;margin-top:6px;padding:4px 8px;border-radius:8px;background:#eef4f6">Marca: <b>${esc(r.marca || '')}</b>${r.pz ? ` · <b>${r.pz} pz</b> per scatola` : ''}${r.nome ? ' · ' + esc(r.nome) : ''}</span>` : ''}<br><span class="mu">Confezione: ${esc(x.c)} · ${esc(x.id)}</span>` : '<span class="bad">da abbinare</span>'}</p>
       ${altri ? `<p class="mu" style="font-size:14px">Già contate con altri telefoni: ${altri}. Scrivi solo quelle che hai contato tu, senza ricontare le loro.</p>` : ''}
       ${gia != null ? `<p class="bad" style="font-size:14px">Con questo telefono ne hai già contate ${gia}: scrivi il totale aggiornato</p>` : ''}
-      <label class="f" for="qq">Confezioni piene</label><div class="mu" style="font-size:13px;margin:-4px 0 6px">Se non ce n'è nessuna piena ma ce n'è una aperta, scrivi 1. Esempi: 3 piene e 1 aperta = 3; nessuna piena e 2 aperte = 1.</div><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
-      ${r.id && !r.barre && daScans(r.id) && !scansionatiQui().has(r.id) ? '<p class="bad" style="font-size:14px">Da scansionare: inquadra il codice della confezione qui sotto. Se non si legge o non c\'è, conta lo stesso.</p>' : ''}
+      <label class="f" for="qq">Scatole chiuse</label><div class="mu" style="font-size:13px;margin:-4px 0 6px">Conta solo le scatole chiuse, le aperte non servono. Se non ce n'è nessuna chiusa, tocca «Nessuna chiusa».</div><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
+      ${r.id && !r.barre && daScans(r.id) && !scansionatiQui().has(r.id) ? '<p class="bad" style="font-size:14px">Da scansionare: inquadra il codice della confezione qui sotto, anche da una scatola aperta se non ce ne sono di chiuse. Se non si legge o non c\'è, conta lo stesso.</p>' : ''}
       ${r.id && !r.barre ? `<div id="qbw" style="margin-top:10px"><video id="qvid" playsinline muted hidden></video><div class="mu" id="qsm"></div><button class="btn sec" id="qb">${Object.values(BARRE).some(v => v[0] === r.id) ? 'Aggiungi un altro codice a barre' : 'Scansiona il codice di questo prodotto'}</button></div>` : ''}
-      <div class="err" id="qe"></div><button class="btn" id="qs">Salva</button>
+      <div class="err" id="qe"></div><button class="btn" id="qs">Salva</button><button class="btn sec" id="qn1" style="margin-top:10px">Nessuna chiusa</button>
       ${r.barre && x ? '<button class="btn sec" id="qa" style="margin-top:10px">Non è questo prodotto</button>' : ''}${x ? '<button class="btn sec" id="qd" style="margin-top:10px">Marca diversa</button>' : ''}<button class="btn sec" id="qx" style="margin-top:10px">Annulla</button>`);
     const i = document.getElementById('qq');
     document.getElementById('qm').onclick = () => { i.value = Math.max(0, (parseInt(i.value, 10) || 0) - 1); };
@@ -824,6 +824,7 @@ function vInventario() {
         qv.hidden = true; ferma();
       });
     };
+    document.getElementById('qn1').onclick = () => { document.getElementById('qq').value = 1; document.getElementById('qs').click(); };   // nessuna scatola chiusa: vale 1
     const qa = document.getElementById('qa'); if (qa) qa.onclick = () => { chiudiPan(); abbina(r.barre, y => {
       if (gia > 0 && y.id && y.id !== r.id) {   // contato col prodotto sbagliato: il conteggio di chi conta passa al prodotto giusto
         accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: r.id, barcode: '', descrizione: dm, q: 0});
