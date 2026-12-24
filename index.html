@@ -77,7 +77,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.13</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.14</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -667,6 +667,9 @@ function scegliMarca(id, fatto, annullato, pre) {
 }
 const nomeInv = () => 'Inventario ' + new Date(Date.now() - 60 * 864e5).getFullYear();     // fino a fine febbraio vale per l'anno appena chiuso
 const ZONE = [];
+// chi conta: niente nomi. Ogni telefono ha un suo codice nascosto, così due telefoni con lo stesso account non si sovrascrivono e l'app somma i loro numeri.
+// Un telefono che aveva già scelto un nome continua a usarlo, per non perdere le sue correzioni.
+const chi = () => { const n = LS.get('chi_' + SEDE, ''); if (n) return n; let t = LS.get('tel', ''); if (!t) { t = 'telefono ' + Math.random().toString(36).slice(2, 7); LS.set('tel', t); } return t; };
 const rigaC = x => [x.zona, x.codice, x.barcode, x.descrizione, x.q, SESS.email.split('@')[0]];
 let INV = {sede: null, nome: '', righe: []};
 /** {zona: {chiave: {sotto: quantità}}}: vale l'ultimo numero per zona e prodotto; i codici abbinati dopo il conteggio si sommano al loro prodotto. */
@@ -702,23 +705,15 @@ let SCAN_SEDE = new Set();
 const scansionatiQui = () => new Set(righeInv().filter(x => x[2]).map(x => x[1] || (BARRE[x[2]] || [])[0]).filter(Boolean));
 const rigaInv = (x, no) => `<div class="riga sc" data-c="${x.id}"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.c)} · ${esc(x.id)}${daScans(x.id) && !SCAN_SEDE.has(x.id) ? ' · <b style="color:var(--pr)">da scansionare</b>' : ''}</div></div>${no ? `<button class="btn sec mini" data-no="${x.id}" style="width:auto;padding:6px 10px;font-size:12px">Non ce l'abbiamo</button>` : ''}</div>`;
 function vInventario() {
-  const zona = LS.get('chi_' + SEDE, ''), mie = LS.get('chi_l_' + SEDE, []);
   if (INV.sede !== SEDE) INV = {sede: SEDE, nome: nomeInv(), righe: LS.get('inv_' + SEDE + '_' + nomeInv(), [])};
-  const zone = [...new Set(ZONE.concat(mie, INV.righe.map(r => r[0]), zona ? [zona] : []))];
   M().innerHTML = `<div class="card"><h2>${esc(nomeInv())} · ${esc((sedeObj() || {}).nome || '')}</h2>
-    <p class="mu">Si conta tutto quello che c'è in studio, in un unico totale. Se contate in più persone, ognuna sceglie il proprio nome: l'app somma i vostri numeri.</p>
-    <label class="f" for="iz">Chi sta contando?</label><select class="f" id="iz"><option value="">Scegli il tuo nome…</option>${zone.map(z => `<option ${z === zona ? 'selected' : ''}>${esc(z)}</option>`).join('')}<option value="+">Aggiungi il mio nome…</option></select></div>
-  <div id="ic" ${zona ? '' : 'hidden'}><div class="card"><video id="vid" playsinline muted hidden></video><div class="mu" id="sm"></div>
+    <p class="mu">Si conta tutto quello che c'è in studio, in un unico totale. Si può contare anche con più telefoni insieme: l'app somma i numeri di tutti.</p></div>
+  <div id="ic"><div class="card"><video id="vid" playsinline muted hidden></video><div class="mu" id="sm"></div>
     <button class="btn" id="ib">Scansiona</button>
     <input id="iq" type="search" style="margin-top:10px;border:2px solid var(--pr)" placeholder="Cerca a mano: nome, marca o codice" autocomplete="off" enterkeyhint="go"><div id="ir"></div>
     <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sec" id="inl1" style="flex:1;font-size:14px">Il codice non si legge</button><button class="btn sec" id="inl2" style="flex:1;font-size:14px">Il codice non c'è</button></div></div></div>
   <div id="il"></div>`;
   const vid = document.getElementById('vid'), sm = document.getElementById('sm'), iq = document.getElementById('iq'), ir = document.getElementById('ir');
-  document.getElementById('iz').onchange = e => {
-    let z = e.target.value;
-    if (z === '+') { z = (prompt('Il tuo nome (per esempio «Giulia»)') || '').replace(/[\s€]+/g, ' ').replace(/^[\s=+]+/, '').trim().slice(0, 40); z = zone.find(x => norm(x) === norm(z)) || z; if (z) LS.set('chi_l_' + SEDE, [...new Set(mie.concat(z))]); }
-    LS.set('chi_' + SEDE, z); ferma(); vInventario();
-  };
   const accendi = async () => { document.getElementById('ib').hidden = true; vid.hidden = false; if (!await leggi(vid, sm, letto) && vid.isConnected && !flusso) { vid.hidden = true; } };
   const riprendi = () => { elenco(); if (!vid.hidden && vid.isConnected) leggi(vid, sm, letto); };
   const letto = r => {
@@ -739,17 +734,17 @@ function vInventario() {
   iq.onkeydown = e => { if (e.key !== 'Enter') return; const r = daTesto(iq.value); if (r) { e.preventDefault(); iq.value = ''; ir.innerHTML = ''; letto(r); } };
   const elenco = () => {
     const el = document.getElementById('il'); if (!el) return;
-    const s = sommaConteggi(righeInv(), BARRE), z = LS.get('chi_' + SEDE, ''), qui = Object.entries(s.perZona[z] || {}).filter(x => x[1] > 0).reverse();
+    const s = sommaConteggi(righeInv(), BARRE), z = chi(), qui = Object.entries(s.perZona[z] || {}).filter(x => x[1] > 0).reverse();
     const nome = k => { const i = s.info[k], x = IDX[i.codice]; return x ? [breve(x.p), (i.marca ? i.marca + (i.pz ? ' ' + i.pz + ' pz' : '') + ' · ' : '') + x.v + ' · ' + x.id] : [i.descr || i.codice || i.barcode, 'da abbinare' + (i.barcode ? ' · ' + i.barcode : '')]; };
     const contati = Object.keys(s.tot).filter(k => s.tot[k] > 0 || s.info[k].codice), daAb = Object.keys(BARRE).filter(b => !BARRE[b][0]);
     const mancano = CAT.varianti.filter(x => !(x.id in s.totP));   // inventario: tutto il catalogo della sede, non solo i prodotti a scorta
     const conB = new Set(Object.values(BARRE).map(v => v[0]).filter(Boolean)), senzaB = contati.filter(k => s.info[k].codice && !conB.has(s.info[k].codice)).filter((k, i, a) => a.findIndex(j => s.info[j].codice === s.info[k].codice) === i);
     SCAN_SEDE = scansionatiQui();
     const miei = CAT.varianti.filter(x => daScans(x.id) && !(s.totP[x.id] === 0 && !SCAN_SEDE.has(x.id))), mieiFatti = miei.filter(x => SCAN_SEDE.has(x.id)).length, mieiDa = miei.filter(x => !SCAN_SEDE.has(x.id));
-    el.innerHTML = `${z ? `<div class="card"><h3 style="margin-top:0">Contati da ${esc(z)}: ${qui.length}</h3>${qui.map(([k, n]) => `<div class="riga sc" data-m="${esc(k)}"><div class="t"><div class="n">${esc(nome(k)[0])}</div><div class="mu">${esc(nome(k)[1])}${s.tot[k] !== n ? ' · totale sede ' + s.tot[k] : ''}</div></div><span class="g">${n}</span></div>`).join('') || '<div class="mu">Non hai ancora contato niente</div>'}</div>` : ''}
+    el.innerHTML = `${z ? `<div class="card"><h3 style="margin-top:0">Contati con questo telefono: ${qui.length}</h3>${qui.map(([k, n]) => `<div class="riga sc" data-m="${esc(k)}"><div class="t"><div class="n">${esc(nome(k)[0])}</div><div class="mu">${esc(nome(k)[1])}${s.tot[k] !== n ? ' · totale sede ' + s.tot[k] : ''}</div></div><span class="g">${n}</span></div>`).join('') || '<div class="mu">Non hai ancora contato niente</div>'}</div>` : ''}
       <div class="card"><h3 style="margin-top:0">Codici a barre: ${mieiFatti} di ${miei.length}</h3><div class="mu">I prodotti segnati «da scansionare» vanno contati inquadrando il codice della confezione. Per gli altri basta scegliere il prodotto e scrivere la quantità.</div>
         ${mieiDa.length ? `<details><summary class="mu" style="padding:8px 0">Da scansionare, ancora senza codice: ${mieiDa.length}</summary>${mieiDa.map(x => rigaInv(x, !(x.id in s.totP))).join('')}</details>` : ''}</div>
-      <div class="card"><h3 style="margin-top:0">Tutta la sede</h3><div class="mu">${contati.length} prodotti contati da ${Object.keys(s.perZona).length} ${Object.keys(s.perZona).length === 1 ? 'persona' : 'persone'}. Prodotti dell'elenco non ancora contati: <b>${mancano.length}</b>. Quelli che in studio non ci sono: «Non ce l'abbiamo».</div>
+      <div class="card"><h3 style="margin-top:0">Tutta la sede</h3><div class="mu">${contati.length} prodotti contati. Prodotti dell'elenco non ancora contati: <b>${mancano.length}</b>. Quelli che in studio non ci sono: «Non ce l'abbiamo».</div>
         <details><summary class="mu" style="padding:8px 0">Mostra quelli non contati</summary>${mancano.map(x => rigaInv(x, true)).join('')}</details>
         ${daAb.length ? `<details><summary class="mu" style="padding:8px 0">Codici a barre da abbinare (tutte le sedi): ${daAb.length}</summary>${daAb.map(b => `<div class="riga sc" data-ab="${esc(b)}"><div class="t"><div class="n">${esc(BARRE[b][1] || b)}</div><div class="mu">${esc(b)}</div></div></div>`).join('')}</details>` : ''}
         ${senzaB.length ? `<details><summary class="mu" style="padding:8px 0">Contati senza codice a barre, da riprendere: ${senzaB.length}</summary>${senzaB.map(k => rigaInv(IDX[s.info[k].codice])).join('')}</details>` : ''}
@@ -758,15 +753,15 @@ function vInventario() {
     el.querySelectorAll('[data-m]').forEach(e => e.onclick = () => { const i = s.info[e.dataset.m]; quantita(i.codice ? {id: i.codice, marca: i.marca, pz: i.pz} : {barre: i.barcode, descr: i.descr}, riprendi); });
     el.querySelectorAll('[data-c]').forEach(e => e.onclick = () => quantita({id: e.dataset.c}, riprendi));
     el.querySelectorAll('[data-no]').forEach(b => b.onclick = ev => {   // prodotto che la sede non ha: conteggio 0 di chi conta, esce dalle liste
-      ev.stopPropagation(); const z = LS.get('chi_' + SEDE, ''); if (!z) { toast('Prima scegli il tuo nome', true); return; }
+      ev.stopPropagation(); const z = chi();
       accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: b.dataset.no, barcode: '', descrizione: '', q: 0});
       const op = [...el.querySelectorAll('details')].map(d => d.open); elenco(); [...el.querySelectorAll('details')].forEach((d, i) => { if (op[i]) d.open = true; });
     });
     el.querySelectorAll('[data-ab]').forEach(e => e.onclick = () => abbina(e.dataset.ab, riprendi, riprendi));
     document.getElementById('icp').onclick = async () => {
-      const zs = Object.keys(s.perZona).sort(), pul = v => String(v).replace(/[\t\n]/g, ' ');
-      const txt = [['Sede', 'Codice', 'Prodotto', 'Marca', 'Pezzi per scatola', 'Variante', 'Confezione', 'Codice a barre', 'Totale'].concat(zs)].concat(contati.sort().map(k => { const i = s.info[k], x = IDX[i.codice];
-        return [(sedeObj() || {}).nome || SEDE, i.codice, x ? x.p0 || x.p : i.descr, i.marca || '', i.pz || '', x ? x.v : 'da abbinare', x ? x.c : '', i.codice ? Object.keys(BARRE).filter(b => BARRE[b][0] === i.codice && chiaveM(i.codice, marcaDi(BARRE[b][1]), datiM(BARRE[b][1]).pz) === k).join(' ') : i.barcode, s.tot[k]].concat(zs.map(a => s.perZona[a][k] ?? '')); })).map(r => r.map(pul).join('\t')).join('\n');
+      const pul = v => String(v).replace(/[\t\n]/g, ' ');
+      const txt = [['Sede', 'Codice', 'Prodotto', 'Marca', 'Pezzi per scatola', 'Variante', 'Confezione', 'Codice a barre', 'Totale']].concat(contati.sort().map(k => { const i = s.info[k], x = IDX[i.codice];
+        return [(sedeObj() || {}).nome || SEDE, i.codice, x ? x.p0 || x.p : i.descr, i.marca || '', i.pz || '', x ? x.v : 'da abbinare', x ? x.c : '', i.codice ? Object.keys(BARRE).filter(b => BARRE[b][0] === i.codice && chiaveM(i.codice, marcaDi(BARRE[b][1]), datiM(BARRE[b][1]).pz) === k).join(' ') : i.barcode, s.tot[k]]; })).map(r => r.map(pul).join('\t')).join('\n');
       try { await navigator.clipboard.writeText(txt); toast('Copiata: incollala in un foglio di calcolo', true); } catch (e) { prompt('Copia la tabella:', txt); }
     };
     const ch = document.getElementById('ich'); if (ch) ch.onclick = async () => {
@@ -794,12 +789,12 @@ function vInventario() {
       else { scegliMarca(r.id, (m, pz, nome) => quantita(Object.assign({}, r, {marca: m, pz, nome}), poi), () => { if (r.nuovo) salvaBarre(r.barre, r.id, ''); poi(); }, {chiedi: true}); return; }
     }
     const poi0 = poi; poi = () => { const mv = document.getElementById('vid'); if (!mv || mv.hidden) ferma(); poi0(); };   // spegne la fotocamera usata nel pannello
-    const x = IDX[r.id], z = LS.get('chi_' + SEDE, ''), dm = testoM(r.marca, r.pz, r.nome), k = r.id ? chiaveM(r.id, r.marca, r.pz) : (r.barre ? 'B:' + r.barre : 'D:' + norm(r.descr)), sc = sommaConteggi(righeInv(), BARRE), gia = (sc.perZona[z] || {})[k], altri = Object.keys(sc.perZona).filter(a => a !== z && sc.perZona[a][k] > 0).map(a => a + ' ' + sc.perZona[a][k]);
+    const x = IDX[r.id], z = chi(), dm = testoM(r.marca, r.pz, r.nome), k = r.id ? chiaveM(r.id, r.marca, r.pz) : (r.barre ? 'B:' + r.barre : 'D:' + norm(r.descr)), sc = sommaConteggi(righeInv(), BARRE), gia = (sc.perZona[z] || {})[k], altri = Object.keys(sc.perZona).filter(a => a !== z && sc.perZona[a][k] > 0).reduce((t, a) => t + sc.perZona[a][k], 0);
     if (r.id && !x) { alert('Il prodotto ' + r.id + ' non è nel catalogo di questa sede.'); poi(); return; }
     apriPan(`<h2>${esc(x ? breve(x.p) : r.descr || r.barre)}</h2><p>${x ? `<b>${esc(x.v)}</b>${r.id ? `<br><span style="display:inline-block;margin-top:6px;padding:4px 8px;border-radius:8px;background:#eef4f6">Marca: <b>${esc(r.marca || '')}</b>${r.pz ? ` · <b>${r.pz} pz</b> per scatola` : ''}${r.nome ? ' · ' + esc(r.nome) : ''}</span>` : ''}<br><span class="mu">Confezione: ${esc(x.c)} · ${esc(x.id)}</span>` : '<span class="bad">da abbinare</span>'}</p>
-      ${altri.length ? `<p class="mu" style="font-size:14px">Già contati da altri: ${esc(altri.join(', '))}. Scrivi solo quelli che hai contato tu, senza ricontare i loro.</p>` : ''}
-      ${gia != null ? `<p class="bad" style="font-size:14px">Ne hai già contati ${gia}: scrivi il tuo totale aggiornato</p>` : ''}
-      <label class="f" for="qq">Confezioni piene contate da ${esc(z)}</label><div class="mu" style="font-size:13px;margin:-4px 0 6px">Se non ce n'è nessuna piena ma ce n'è una aperta, scrivi 1. Esempi: 3 piene e 1 aperta = 3; nessuna piena e 2 aperte = 1.</div><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
+      ${altri ? `<p class="mu" style="font-size:14px">Già contate con altri telefoni: ${altri}. Scrivi solo quelle che hai contato tu, senza ricontare le loro.</p>` : ''}
+      ${gia != null ? `<p class="bad" style="font-size:14px">Con questo telefono ne hai già contate ${gia}: scrivi il totale aggiornato</p>` : ''}
+      <label class="f" for="qq">Confezioni piene</label><div class="mu" style="font-size:13px;margin:-4px 0 6px">Se non ce n'è nessuna piena ma ce n'è una aperta, scrivi 1. Esempi: 3 piene e 1 aperta = 3; nessuna piena e 2 aperte = 1.</div><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
       ${r.id && !r.barre && daScans(r.id) && !scansionatiQui().has(r.id) ? '<p class="bad" style="font-size:14px">Da scansionare: inquadra il codice della confezione qui sotto. Se non si legge o non c\'è, conta lo stesso.</p>' : ''}
       ${r.id && !r.barre ? `<div id="qbw" style="margin-top:10px"><video id="qvid" playsinline muted hidden></video><div class="mu" id="qsm"></div><button class="btn sec" id="qb">${Object.values(BARRE).some(v => v[0] === r.id) ? 'Aggiungi un altro codice a barre' : 'Scansiona il codice di questo prodotto'}</button></div>` : ''}
       <div class="err" id="qe"></div><button class="btn" id="qs">Salva</button>
