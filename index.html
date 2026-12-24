@@ -26,7 +26,7 @@ nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);b
 nav a{flex:1;text-align:center;padding:10px 4px 12px;color:var(--mu);text-decoration:none;font-size:13px;font-weight:600}
 nav a.on{color:var(--pr)}nav a span{display:block;font-size:20px;line-height:1.1}
 .card{background:var(--card);border-radius:14px;padding:14px;margin:0 0 12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
-input[type=search],input[type=text],input[type=url]{width:100%;font-size:17px;padding:12px 14px;border:1px solid var(--li);border-radius:12px;background:var(--card);color:var(--tx)}
+input[type=search],input[type=text],input[type=url],input[type=number]:not(.qn){width:100%;font-size:17px;padding:12px 14px;border:1px solid var(--li);border-radius:12px;background:var(--card);color:var(--tx)}
 .btn{display:block;width:100%;border:0;border-radius:14px;padding:16px;font-size:18px;font-weight:700;background:var(--pr);color:var(--prt);cursor:pointer;touch-action:manipulation}
 .btn.sec{background:transparent;color:var(--pr);border:2px solid var(--pr)}
 .btn.pic{display:inline-block;width:auto;padding:9px 14px;font-size:15px}
@@ -77,7 +77,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.12</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.13</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -125,7 +125,21 @@ const M = () => document.getElementById('main');
 const aScaffale = x => x.k === 'a scorta' || x.k === 'a richiesta';
 const sedeObj = () => SESS ? SESS.sedi.find(s => s.id === SEDE) : null;
 const maiusc = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
-function indicizza() { IDX = {}; (CAT ? CAT.varianti : []).forEach(x => { IDX[x.id] = x; x._q = norm(x.id + ' ' + x.p + ' ' + x.v); }); }
+// marche note per prodotto (marche.json, nessun prezzo): {"P0002": {"tipo": "...", "marche": ["..."]}}; «tipo» sostituisce un nome di catalogo che è l'acquisto futuro, non quello di oggi
+let MARCHE = LS.get('marche', {});
+fetch('marche.json', {cache: 'no-cache'}).then(r => r.ok ? r.json() : null).then(j => { if (j) { MARCHE = j; LS.set('marche', j); indicizza(); } }).catch(() => {});
+const infoMarche = id => { const a = MARCHE[id] || {}, b = MARCHE[String(id).slice(0, 5)] || {}; return {marche: a.marche || b.marche || [], tipo: a.tipo || b.tipo || '', q: b.q || ''}; };
+const prevista = id => infoMarche(id).marche[0] || '';
+// ricerca a mano: catalogo, tipo, marche note e nomi commerciali delle fatture; parole in qualsiasi ordine, senza accenti, un errore di battitura sulle parole lunghe
+function indicizza() { IDX = {}; (CAT ? CAT.varianti : []).forEach(x => { IDX[x.id] = x; x.p0 = x.p0 || x.p; const im = infoMarche(x.id); x.p = im.tipo || x.p0; x._q = norm(x.id + ' ' + x.p0 + ' ' + im.tipo + ' ' + im.marche.join(' ') + ' ' + im.q + ' ' + x.v); x._w = [...new Set(x._q.split(/[^a-z0-9]+/).filter(w => w.length >= 4))]; }); }
+function quasi(a, b) {                        // distanza di modifica al massimo 1, o due lettere vicine scambiate
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) { const d = [...a].map((c, i) => c !== b[i] ? i : -1).filter(i => i >= 0); if (d.length === 2 && d[1] === d[0] + 1 && a[d[0]] === b[d[1]] && a[d[1]] === b[d[0]]) return true; }
+  let i = 0, j = 0, d = 0;
+  while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue; } if (++d > 1) return false; if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; } }
+  return d + (a.length - i) + (b.length - j) <= 1;
+}
+const trovaParola = (x, w) => x._q.includes(w) || (w.length >= 5 && x._w.some(y => quasi(w, y) || (y.length > w.length && quasi(w, y.slice(0, w.length)))));
 function caricaSedeLocale() {              // catalogo, giacenze e recenti della sede scelta, dal telefono
   CAT = SEDE ? LS.get('cat_' + SEDE, null) : null;
   BASE = SEDE ? LS.get('base_' + SEDE, {}) : {}; SEQ = SEDE ? LS.get('seq_' + SEDE, 0) : 0; RECENTI = SEDE ? LS.get('recenti_' + SEDE, []) : [];
@@ -576,18 +590,20 @@ async function inviaX() {
   } finally { inVoloX = false; mostraSync(); if (CODAX.length && !ritardoX && ultimoErr !== 'accesso') setTimeout(inviaX, 0); }
 }
 // ---------- abbinamento di un codice a barre nuovo ----------
-function trovaVar(testo, max) { const t = norm(testo).split(/\s+/).filter(Boolean); return !t.length ? [] : CAT.varianti.filter(x => t.every(w => x._q.includes(w))).sort((a, b) => aScaffale(b) - aScaffale(a)).slice(0, max); }
+function trovaVar(testo, max) { const t = norm(testo).split(/\s+/).filter(Boolean); if (!t.length) return []; let l = CAT.varianti.filter(x => t.every(w => x._q.includes(w))); if (!l.length) l = CAT.varianti.filter(x => t.every(w => trovaParola(x, w))); return l.sort((a, b) => aScaffale(b) - aScaffale(a)).slice(0, max); }
 function salvaBarre(barcode, codice, descrizione) { BARRE[barcode] = [codice, descrizione]; LS.set('barre', BARRE); accodaX('b', {barcode, codice, descrizione}); }
 /** Prodotto fuori elenco o di marca/confezione diversa: tre campi uguali ovunque, uniti in una descrizione. */
 const campiFuori = (pr, nome) => `<label class="f" for="${pr}_m">Marca</label><input id="${pr}_m" type="text" maxlength="40" autocomplete="off">
-  <label class="f" for="${pr}_n">Nome e misura, come sulla confezione</label><input id="${pr}_n" type="text" maxlength="60" autocomplete="off" value="${esc(nome || '')}">
+  <label class="f" for="${pr}_n">Che cos'è: nome e misura, come sulla confezione</label><input id="${pr}_n" type="text" maxlength="60" autocomplete="off" value="${esc(nome || '')}">
   <label class="f" for="${pr}_p">Pezzi per scatola</label><input id="${pr}_p" type="number" inputmode="numeric" min="1" max="9999">`;
 function leggiFuori(pr, simile) {
   const m = document.getElementById(pr + '_m').value.trim(), n = document.getElementById(pr + '_n').value.trim(), pz = parseInt(document.getElementById(pr + '_p').value, 10);
-  if (n.length < 3) return {err: 'Scrivi almeno il nome'};
+  if (m.length < 2) return {err: 'Scrivi la marca'};
+  if (!(pz > 0)) return {err: 'Scrivi quanti pezzi ci sono nella scatola'};
+  if (n.length < 3) return {err: 'Scrivi che cos\'è (nome e misura)'};
   return {d: [m, n, pz > 0 ? pz + ' pz' : '', simile ? 'simile a ' + simile : ''].filter(Boolean).join(' · ').slice(0, 120)};
 }
-function abbina(k, fatto, annullato) {
+function abbina(k, fatto, annullato, dopoMarca) {
   const v = BARRE[k] || ['', ''];
   apriPan(`<h2>${v[0] ? 'Cambia abbinamento' : 'Codice a barre nuovo'}</h2><p class="mu">${esc(k)}${v[1] ? ' · ' + esc(v[1]) : ''}</p>
     <label class="f" for="ab_q">Di quale prodotto è? Cercalo per nome, taglia o codice</label><input id="ab_q" type="search" autocomplete="off"><div id="ab_r"></div>
@@ -599,7 +615,7 @@ function abbina(k, fatto, annullato) {
   q.oninput = () => {
     const l = trovaVar(q.value, 30);
     r.innerHTML = l.map(x => `<div class="riga sc" data-i="${x.id}"><div class="t"><div class="n" style="white-space:normal">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.c)} · ${esc(x.id)}</div></div></div>`).join('') || (q.value.trim() ? '<div class="mu" style="padding:10px 2px">Nessun prodotto trovato</div>' : '');
-    r.querySelectorAll('[data-i]').forEach(e => e.onclick = () => { chiudiPan(); salvaBarre(k, e.dataset.i, v[1]); fatto({id: e.dataset.i, barre: k}); });
+    r.querySelectorAll('[data-i]').forEach(e => e.onclick = () => { chiudiPan(); if (dopoMarca) fatto({id: e.dataset.i, barre: k, nuovo: true}); else { salvaBarre(k, e.dataset.i, v[1]); fatto({id: e.dataset.i, barre: k}); } });
   };
   document.getElementById('ab_n').onclick = () => {
     const f = leggiFuori('ab'); if (f.err) { document.getElementById('ab_e').textContent = f.err; return; } const d = f.d;
@@ -610,6 +626,45 @@ function abbina(k, fatto, annullato) {
   q.focus();
 }
 // ---------- inventario: un magazzino unico per sede; ogni persona che conta ha il suo nome (campo «zona» del foglio), l'app somma le persone ----------
+const datiM = d => { const t = String(d || ''); if (!/^marca:/i.test(t)) return {marca: '', pz: 0, nome: ''}; const p = t.replace(/^marca:\s*/i, '').split(' · '), z = p.findIndex((y, i) => i && /^\d+ pz$/.test(y)); return {marca: p[0].trim(), pz: z > 0 ? parseInt(p[z], 10) : 0, nome: p.filter((y, i) => i && i !== z).join(' · ')}; };
+const marcaDi = d => datiM(d).marca;
+const testoM = (m, pz, nome) => m ? ['marca: ' + m, pz > 0 ? pz + ' pz' : '', nome || ''].filter(Boolean).join(' · ').slice(0, 120) : '';
+const chiaveM = (cod, mar, pz) => mar ? cod + '|' + norm(mar) + (pz > 0 ? '|' + pz : '') : cod;
+const pzCatalogo = x => { const m = /(\d+)/.exec(x ? x.c : ''); return m ? +m[1] : ''; };
+/** Marche già viste per un prodotto: elenco statico, codici a barre (di tutte le sedi) e conteggi di questa sede. */
+function marcheNote(id) {
+  const vis = {}, add = m => { m = String(m || '').trim(); if (m && !vis[norm(m)]) vis[norm(m)] = m; };
+  (infoMarche(id).marche || []).forEach(add);
+  Object.values(BARRE).forEach(v => { if (v[0] === id) add(marcaDi(v[1])); });
+  righeInv().forEach(x => { const c = x[1] || (BARRE[x[2]] || [])[0]; if (c === id) add(marcaDi(x[3])); });
+  return Object.values(vis);
+}
+/** Prima della quantità: marca e pezzi per scatola, obbligatori (CEO 24/12); già pronti se noti, si confermano con un tocco. */
+function scegliMarca(id, fatto, annullato, pre) {
+  const x = IDX[id], l = marcheNote(id), pz0 = pre && pre.pz || pzCatalogo(x);
+  let scelta = pre && pre.marca || '';
+  apriPan(`<h2>${esc(x ? breve(x.p) : id)}</h2><p class="mu">${x ? esc(x.v) + ' · ' + esc(x.c) + ' · ' : ''}${esc(id)}</p>
+    <label class="f">${pre && pre.chiedi ? 'Di che marca è? Non la conosciamo ancora' : 'Marca scritta sulla confezione'}</label>
+    <div id="mk_l">${l.map((m, i) => `<button class="btn sec" data-mk="${i}" style="margin:4px 0;text-align:left">${esc(m)}</button>`).join('')}</div>
+    <input id="mk_n" type="text" maxlength="40" autocomplete="off" placeholder="${l.length ? 'Altra marca' : 'Marca'}" style="margin-top:6px">
+    <label class="f" for="mk_p">Pezzi per scatola</label><input id="mk_p" type="number" inputmode="numeric" min="1" max="9999" value="${pz0}">
+    <label class="f" for="mk_t">Nome sulla confezione (facoltativo)</label><input id="mk_t" type="text" maxlength="50" autocomplete="off">
+    <div class="err" id="mk_e"></div><button class="btn" id="mk_s" style="margin-top:8px">Avanti</button>
+    <button class="btn sec" id="mk_x" style="margin-top:10px">Annulla</button>`);
+  const inp = document.getElementById('mk_n'), seg = () => panc.querySelectorAll('[data-mk]').forEach(b => { const on = norm(l[+b.dataset.mk]) === norm(scelta); b.className = on ? 'btn' : 'btn sec'; });
+  panc.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { scelta = l[+b.dataset.mk]; inp.value = ''; seg(); });
+  inp.oninput = () => { scelta = inp.value.replace(/\s+/g, ' ').trim(); seg(); };
+  if (scelta && !l.some(y => norm(y) === norm(scelta))) inp.value = scelta;
+  seg();
+  document.getElementById('mk_s').onclick = () => {
+    const m = scelta.replace(/\s+/g, ' ').trim(), pz = parseInt(document.getElementById('mk_p').value, 10), e = document.getElementById('mk_e');
+    if (m.length < 2) { e.textContent = 'Scegli o scrivi la marca'; return; }
+    if (!(pz > 0 && pz <= 9999)) { e.textContent = 'Scrivi quanti pezzi ci sono nella scatola'; return; }
+    const nome = document.getElementById('mk_t').value.replace(/\s+/g, ' ').replace(/ · /g, ' ').trim();
+    chiudiPan(); fatto(l.find(y => norm(y) === norm(m)) || m, pz, nome);
+  };
+  dopoPan = annullato || null; document.getElementById('mk_x').onclick = () => { chiudiPan(); if (annullato) annullato(); };
+}
 const nomeInv = () => 'Inventario ' + new Date(Date.now() - 60 * 864e5).getFullYear();     // fino a fine febbraio vale per l'anno appena chiuso
 const ZONE = [];
 const rigaC = x => [x.zona, x.codice, x.barcode, x.descrizione, x.q, SESS.email.split('@')[0]];
@@ -618,13 +673,15 @@ let INV = {sede: null, nome: '', righe: []};
 function sommaConteggi(righe, barre) {
   const z = {}, info = {};
   righe.forEach(([zona, codice, barcode, descr, q]) => {
-    const cod = codice || (barcode && barre[barcode] ? barre[barcode][0] : ''), k = cod || (barcode ? 'B:' + barcode : 'D:' + norm(descr));
-    const p = (z[zona] = z[zona] || {}); info[k] = {codice: cod, barcode, descr: descr || (barre[barcode] || [])[1] || ''};
+    const bd = barcode && barre[barcode] ? barre[barcode][1] : '', cod = codice || (barcode && barre[barcode] ? barre[barcode][0] : ''), dm = cod ? (marcaDi(descr) ? datiM(descr) : datiM(bd)) : {marca: '', pz: 0};
+    const k = cod ? chiaveM(cod, dm.marca, dm.pz) : (barcode ? 'B:' + barcode : 'D:' + norm(descr));
+    const p = (z[zona] = z[zona] || {}); info[k] = {codice: cod, marca: dm.marca, pz: dm.pz, barcode, descr: cod ? '' : (descr || bd || '')};
     if (codice || !barcode) p[k] = {'': q}; else (p[k] = p[k] || {})[barcode] = q;
   });
-  const tot = {}, perZona = {};
+  const tot = {}, perZona = {}, totP = {};
   Object.keys(z).forEach(a => { perZona[a] = {}; Object.keys(z[a]).forEach(k => { const n = Object.values(z[a][k]).reduce((x, y) => x + y, 0); perZona[a][k] = n; tot[k] = (tot[k] || 0) + n; }); });
-  return {tot, perZona, info};
+  Object.keys(tot).forEach(k => { const c = info[k].codice; if (c) totP[c] = (totP[c] || 0) + tot[k]; });   // per prodotto, tutte le marche insieme
+  return {tot, perZona, info, totP};
 }
 const righeInv = () => INV.righe.concat(CODAX.filter(x => x.k === 'c' && x.sede === SEDE && x.r.inventario === INV.nome).map(x => rigaC(x.r)));
 async function caricaInv() {
@@ -637,7 +694,8 @@ async function caricaInv() {
 // codici a barre divisi in due metà (CEO 24/12): metà A Castions e Cassola, metà B Trieste e Susegana, così ogni codice è letto da due centri; il laboratorio li legge tutti.
 // Divisione per prodotto intero (tutte le sue varianti insieme): numero del prodotto pari = metà A, dispari = metà B.
 const META = {castions: 0, cassola: 0, trieste: 1, susegana: 1};
-const daScans = id => { const o = sedeObj(); if (!o) return false; if (o.area === 'laboratorio') return true; const m = META[SEDE]; return m != null && parseInt(String(id).slice(1, 5), 10) % 2 === m; };
+const DIVIDI = true;                      // false = ogni sede scansiona tutto quello che ha
+const daScans = id => { const o = sedeObj(); if (!o) return false; if (o.area === 'laboratorio' || !DIVIDI) return true; const m = META[SEDE]; return m != null && parseInt(String(id).slice(1, 5), 10) % 2 === m; };
 const haBarre = id => Object.values(BARRE).some(v => v[0] === id);
 // prodotti scansionati in QUESTA sede (righe di conteggio con il codice a barre): il doppio controllo è per sede, non vale la scansione dell'altro centro
 let SCAN_SEDE = new Set();
@@ -652,8 +710,8 @@ function vInventario() {
     <label class="f" for="iz">Chi sta contando?</label><select class="f" id="iz"><option value="">Scegli il tuo nome…</option>${zone.map(z => `<option ${z === zona ? 'selected' : ''}>${esc(z)}</option>`).join('')}<option value="+">Aggiungi il mio nome…</option></select></div>
   <div id="ic" ${zona ? '' : 'hidden'}><div class="card"><video id="vid" playsinline muted hidden></video><div class="mu" id="sm"></div>
     <button class="btn" id="ib">Scansiona</button>
-    <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sec" id="inl1" style="flex:1;font-size:14px">Il codice non si legge</button><button class="btn sec" id="inl2" style="flex:1;font-size:14px">Il codice non c'è</button></div>
-    <input id="iq" type="search" style="margin-top:10px" placeholder="Oppure scrivi nome o codice a barre" autocomplete="off" enterkeyhint="go"><div id="ir"></div></div></div>
+    <input id="iq" type="search" style="margin-top:10px;border:2px solid var(--pr)" placeholder="Cerca a mano: nome, marca o codice" autocomplete="off" enterkeyhint="go"><div id="ir"></div>
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sec" id="inl1" style="flex:1;font-size:14px">Il codice non si legge</button><button class="btn sec" id="inl2" style="flex:1;font-size:14px">Il codice non c'è</button></div></div></div>
   <div id="il"></div>`;
   const vid = document.getElementById('vid'), sm = document.getElementById('sm'), iq = document.getElementById('iq'), ir = document.getElementById('ir');
   document.getElementById('iz').onchange = e => {
@@ -667,7 +725,7 @@ function vInventario() {
     const b = r.barre && BARRE[r.barre];
     if (r.id) quantita(r, riprendi);
     else if (b) quantita(b[0] ? {id: b[0], barre: r.barre} : {barre: r.barre, descr: b[1]}, riprendi);
-    else abbina(r.barre, x => quantita(x, riprendi), riprendi);
+    else abbina(r.barre, x => quantita(x, riprendi), riprendi, true);
   };
   document.getElementById('ib').onclick = accendi;
   ['inl1', 'inl2'].forEach(b => document.getElementById(b).onclick = () => { iq.placeholder = 'Cerca il prodotto per nome e contalo: il codice si riprende dopo'; iq.focus(); iq.scrollIntoView({block: 'center'}); });
@@ -682,22 +740,22 @@ function vInventario() {
   const elenco = () => {
     const el = document.getElementById('il'); if (!el) return;
     const s = sommaConteggi(righeInv(), BARRE), z = LS.get('chi_' + SEDE, ''), qui = Object.entries(s.perZona[z] || {}).filter(x => x[1] > 0).reverse();
-    const nome = k => { const i = s.info[k], x = IDX[i.codice]; return x ? [breve(x.p), x.v + ' · ' + x.id] : [i.descr || i.codice || i.barcode, 'da abbinare' + (i.barcode ? ' · ' + i.barcode : '')]; };
+    const nome = k => { const i = s.info[k], x = IDX[i.codice]; return x ? [breve(x.p), (i.marca ? i.marca + (i.pz ? ' ' + i.pz + ' pz' : '') + ' · ' : '') + x.v + ' · ' + x.id] : [i.descr || i.codice || i.barcode, 'da abbinare' + (i.barcode ? ' · ' + i.barcode : '')]; };
     const contati = Object.keys(s.tot).filter(k => s.tot[k] > 0 || s.info[k].codice), daAb = Object.keys(BARRE).filter(b => !BARRE[b][0]);
-    const mancano = CAT.varianti.filter(x => !(x.id in s.tot));   // inventario: tutto il catalogo della sede, non solo i prodotti a scorta
-    const conB = new Set(Object.values(BARRE).map(v => v[0]).filter(Boolean)), senzaB = contati.filter(k => s.info[k].codice && !conB.has(s.info[k].codice));
+    const mancano = CAT.varianti.filter(x => !(x.id in s.totP));   // inventario: tutto il catalogo della sede, non solo i prodotti a scorta
+    const conB = new Set(Object.values(BARRE).map(v => v[0]).filter(Boolean)), senzaB = contati.filter(k => s.info[k].codice && !conB.has(s.info[k].codice)).filter((k, i, a) => a.findIndex(j => s.info[j].codice === s.info[k].codice) === i);
     SCAN_SEDE = scansionatiQui();
-    const miei = CAT.varianti.filter(x => daScans(x.id) && !(s.tot[x.id] === 0 && !SCAN_SEDE.has(x.id))), mieiFatti = miei.filter(x => SCAN_SEDE.has(x.id)).length, mieiDa = miei.filter(x => !SCAN_SEDE.has(x.id));
+    const miei = CAT.varianti.filter(x => daScans(x.id) && !(s.totP[x.id] === 0 && !SCAN_SEDE.has(x.id))), mieiFatti = miei.filter(x => SCAN_SEDE.has(x.id)).length, mieiDa = miei.filter(x => !SCAN_SEDE.has(x.id));
     el.innerHTML = `${z ? `<div class="card"><h3 style="margin-top:0">Contati da ${esc(z)}: ${qui.length}</h3>${qui.map(([k, n]) => `<div class="riga sc" data-m="${esc(k)}"><div class="t"><div class="n">${esc(nome(k)[0])}</div><div class="mu">${esc(nome(k)[1])}${s.tot[k] !== n ? ' · totale sede ' + s.tot[k] : ''}</div></div><span class="g">${n}</span></div>`).join('') || '<div class="mu">Non hai ancora contato niente</div>'}</div>` : ''}
       <div class="card"><h3 style="margin-top:0">Codici a barre: ${mieiFatti} di ${miei.length}</h3><div class="mu">I prodotti segnati «da scansionare» vanno contati inquadrando il codice della confezione. Per gli altri basta scegliere il prodotto e scrivere la quantità.</div>
-        ${mieiDa.length ? `<details><summary class="mu" style="padding:8px 0">Da scansionare, ancora senza codice: ${mieiDa.length}</summary>${mieiDa.map(x => rigaInv(x, !(x.id in s.tot))).join('')}</details>` : ''}</div>
+        ${mieiDa.length ? `<details><summary class="mu" style="padding:8px 0">Da scansionare, ancora senza codice: ${mieiDa.length}</summary>${mieiDa.map(x => rigaInv(x, !(x.id in s.totP))).join('')}</details>` : ''}</div>
       <div class="card"><h3 style="margin-top:0">Tutta la sede</h3><div class="mu">${contati.length} prodotti contati da ${Object.keys(s.perZona).length} ${Object.keys(s.perZona).length === 1 ? 'persona' : 'persone'}. Prodotti dell'elenco non ancora contati: <b>${mancano.length}</b>. Quelli che in studio non ci sono: «Non ce l'abbiamo».</div>
         <details><summary class="mu" style="padding:8px 0">Mostra quelli non contati</summary>${mancano.map(x => rigaInv(x, true)).join('')}</details>
         ${daAb.length ? `<details><summary class="mu" style="padding:8px 0">Codici a barre da abbinare (tutte le sedi): ${daAb.length}</summary>${daAb.map(b => `<div class="riga sc" data-ab="${esc(b)}"><div class="t"><div class="n">${esc(BARRE[b][1] || b)}</div><div class="mu">${esc(b)}</div></div></div>`).join('')}</details>` : ''}
         ${senzaB.length ? `<details><summary class="mu" style="padding:8px 0">Contati senza codice a barre, da riprendere: ${senzaB.length}</summary>${senzaB.map(k => rigaInv(IDX[s.info[k].codice])).join('')}</details>` : ''}
         <button class="btn sec" id="icp" style="margin-top:10px">Copia la tabella dell'inventario</button>
         ${SESS.ruolo !== 'operatore' ? '<button class="btn sec" id="ich" style="margin-top:10px">Porta i totali nelle giacenze</button>' : ''}</div>`;
-    el.querySelectorAll('[data-m]').forEach(e => e.onclick = () => { const i = s.info[e.dataset.m]; quantita(i.codice ? {id: i.codice} : {barre: i.barcode, descr: i.descr}, riprendi); });
+    el.querySelectorAll('[data-m]').forEach(e => e.onclick = () => { const i = s.info[e.dataset.m]; quantita(i.codice ? {id: i.codice, marca: i.marca, pz: i.pz} : {barre: i.barcode, descr: i.descr}, riprendi); });
     el.querySelectorAll('[data-c]').forEach(e => e.onclick = () => quantita({id: e.dataset.c}, riprendi));
     el.querySelectorAll('[data-no]').forEach(b => b.onclick = ev => {   // prodotto che la sede non ha: conteggio 0 di chi conta, esce dalle liste
       ev.stopPropagation(); const z = LS.get('chi_' + SEDE, ''); if (!z) { toast('Prima scegli il tuo nome', true); return; }
@@ -707,16 +765,16 @@ function vInventario() {
     el.querySelectorAll('[data-ab]').forEach(e => e.onclick = () => abbina(e.dataset.ab, riprendi, riprendi));
     document.getElementById('icp').onclick = async () => {
       const zs = Object.keys(s.perZona).sort(), pul = v => String(v).replace(/[\t\n]/g, ' ');
-      const txt = [['Codice', 'Prodotto', 'Variante', 'Confezione', 'Codice a barre', 'Totale'].concat(zs)].concat(contati.sort().map(k => { const i = s.info[k], x = IDX[i.codice];
-        return [i.codice, x ? x.p : i.descr, x ? x.v : 'da abbinare', x ? x.c : '', i.codice ? Object.keys(BARRE).filter(b => BARRE[b][0] === i.codice).join(' ') : i.barcode, s.tot[k]].concat(zs.map(a => s.perZona[a][k] ?? '')); })).map(r => r.map(pul).join('\t')).join('\n');
+      const txt = [['Sede', 'Codice', 'Prodotto', 'Marca', 'Pezzi per scatola', 'Variante', 'Confezione', 'Codice a barre', 'Totale'].concat(zs)].concat(contati.sort().map(k => { const i = s.info[k], x = IDX[i.codice];
+        return [(sedeObj() || {}).nome || SEDE, i.codice, x ? x.p0 || x.p : i.descr, i.marca || '', i.pz || '', x ? x.v : 'da abbinare', x ? x.c : '', i.codice ? Object.keys(BARRE).filter(b => BARRE[b][0] === i.codice && chiaveM(i.codice, marcaDi(BARRE[b][1]), datiM(BARRE[b][1]).pz) === k).join(' ') : i.barcode, s.tot[k]].concat(zs.map(a => s.perZona[a][k] ?? '')); })).map(r => r.map(pul).join('\t')).join('\n');
       try { await navigator.clipboard.writeText(txt); toast('Copiata: incollala in un foglio di calcolo', true); } catch (e) { prompt('Copia la tabella:', txt); }
     };
     const ch = document.getElementById('ich'); if (ch) ch.onclick = async () => {
       await caricaInv();
-      const t = sommaConteggi(righeInv(), BARRE), camb = Object.keys(t.tot).filter(k => IDX[t.info[k].codice] && giac(k) !== t.tot[k]);
+      const t = sommaConteggi(righeInv(), BARRE), camb = Object.keys(t.totP).filter(c => IDX[c] && giac(c) !== t.totP[c]);
       if (!camb.length) { toast('Le giacenze sono già uguali all\'inventario', true); return; }
       if (!confirm('Le giacenze di ' + camb.length + ' prodotti diventano quelle contate. I prodotti non contati restano come sono. Fallo a conteggio finito, prima di ricominciare a usare la merce. Continuare?')) return;
-      camb.forEach(k => movimento(k, 'C', t.tot[k])); toast(camb.length + ' giacenze aggiornate', true);
+      camb.forEach(c => movimento(c, 'C', t.totP[c])); toast(camb.length + ' giacenze aggiornate', true);
     };
   };
   /** Prodotto che non è nell'elenco (o di marca/confezione diversa da «simile»): marca, nome, pezzi, poi la quantità come riga a parte. */
@@ -728,17 +786,24 @@ function vInventario() {
     document.getElementById(nome ? 'fu_m' : 'fu_n').focus();
   };
   const quantita = (r, poi) => {
+    if (r.id && r.marca == null) {                // riga contata = prodotto + marca + pezzi: la marca del codice a barre, altrimenti la prevista; se non si conosce si chiede
+      const bm = r.barre && BARRE[r.barre] && BARRE[r.barre][0] === r.id ? datiM(BARRE[r.barre][1]) : {marca: ''};
+      r = Object.assign({}, r);
+      if (bm.marca) { r.marca = bm.marca; r.pz = bm.pz || pzCatalogo(IDX[r.id]) || 0; r.nome = bm.nome || ''; }
+      else if (prevista(r.id)) { r.marca = prevista(r.id); r.pz = pzCatalogo(IDX[r.id]) || 0; }
+      else { scegliMarca(r.id, (m, pz, nome) => quantita(Object.assign({}, r, {marca: m, pz, nome}), poi), () => { if (r.nuovo) salvaBarre(r.barre, r.id, ''); poi(); }, {chiedi: true}); return; }
+    }
     const poi0 = poi; poi = () => { const mv = document.getElementById('vid'); if (!mv || mv.hidden) ferma(); poi0(); };   // spegne la fotocamera usata nel pannello
-    const x = IDX[r.id], z = LS.get('chi_' + SEDE, ''), k = r.id || (r.barre ? 'B:' + r.barre : 'D:' + norm(r.descr)), sc = sommaConteggi(righeInv(), BARRE), gia = (sc.perZona[z] || {})[k], altri = Object.keys(sc.perZona).filter(a => a !== z && sc.perZona[a][k] > 0).map(a => a + ' ' + sc.perZona[a][k]);
+    const x = IDX[r.id], z = LS.get('chi_' + SEDE, ''), dm = testoM(r.marca, r.pz, r.nome), k = r.id ? chiaveM(r.id, r.marca, r.pz) : (r.barre ? 'B:' + r.barre : 'D:' + norm(r.descr)), sc = sommaConteggi(righeInv(), BARRE), gia = (sc.perZona[z] || {})[k], altri = Object.keys(sc.perZona).filter(a => a !== z && sc.perZona[a][k] > 0).map(a => a + ' ' + sc.perZona[a][k]);
     if (r.id && !x) { alert('Il prodotto ' + r.id + ' non è nel catalogo di questa sede.'); poi(); return; }
-    apriPan(`<h2>${esc(x ? breve(x.p) : r.descr || r.barre)}</h2><p>${x ? `<b>${esc(x.v)}</b><br><span class="mu">Confezione: ${esc(x.c)} · ${esc(x.id)}</span>` : '<span class="bad">da abbinare</span>'}</p>
+    apriPan(`<h2>${esc(x ? breve(x.p) : r.descr || r.barre)}</h2><p>${x ? `<b>${esc(x.v)}</b>${r.id ? `<br><span style="display:inline-block;margin-top:6px;padding:4px 8px;border-radius:8px;background:#eef4f6">Marca: <b>${esc(r.marca || '')}</b>${r.pz ? ` · <b>${r.pz} pz</b> per scatola` : ''}${r.nome ? ' · ' + esc(r.nome) : ''}</span>` : ''}<br><span class="mu">Confezione: ${esc(x.c)} · ${esc(x.id)}</span>` : '<span class="bad">da abbinare</span>'}</p>
       ${altri.length ? `<p class="mu" style="font-size:14px">Già contati da altri: ${esc(altri.join(', '))}. Scrivi solo quelli che hai contato tu, senza ricontare i loro.</p>` : ''}
       ${gia != null ? `<p class="bad" style="font-size:14px">Ne hai già contati ${gia}: scrivi il tuo totale aggiornato</p>` : ''}
       <label class="f" for="qq">Confezioni piene contate da ${esc(z)}</label><div class="mu" style="font-size:13px;margin:-4px 0 6px">Se non ce n'è nessuna piena ma ce n'è una aperta, scrivi 1. Esempi: 3 piene e 1 aperta = 3; nessuna piena e 2 aperte = 1.</div><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
       ${r.id && !r.barre && daScans(r.id) && !scansionatiQui().has(r.id) ? '<p class="bad" style="font-size:14px">Da scansionare: inquadra il codice della confezione qui sotto. Se non si legge o non c\'è, conta lo stesso.</p>' : ''}
       ${r.id && !r.barre ? `<div id="qbw" style="margin-top:10px"><video id="qvid" playsinline muted hidden></video><div class="mu" id="qsm"></div><button class="btn sec" id="qb">${Object.values(BARRE).some(v => v[0] === r.id) ? 'Aggiungi un altro codice a barre' : 'Scansiona il codice di questo prodotto'}</button></div>` : ''}
       <div class="err" id="qe"></div><button class="btn" id="qs">Salva</button>
-      ${r.barre && x ? '<button class="btn sec" id="qa" style="margin-top:10px">Non è questo prodotto</button>' : ''}${x && !r.barre ? '<button class="btn sec" id="qd" style="margin-top:10px">Marca o confezione diversa</button>' : ''}<button class="btn sec" id="qx" style="margin-top:10px">Annulla</button>`);
+      ${r.barre && x ? '<button class="btn sec" id="qa" style="margin-top:10px">Non è questo prodotto</button>' : ''}${x ? '<button class="btn sec" id="qd" style="margin-top:10px">Marca diversa</button>' : ''}<button class="btn sec" id="qx" style="margin-top:10px">Annulla</button>`);
     const i = document.getElementById('qq');
     document.getElementById('qm').onclick = () => { i.value = Math.max(0, (parseInt(i.value, 10) || 0) - 1); };
     document.getElementById('qp').onclick = () => { i.value = (parseInt(i.value, 10) || 0) + 1; };
@@ -746,29 +811,31 @@ function vInventario() {
     document.getElementById('qs').onclick = () => {
       const q = Number(i.value); if (i.value === '' || !Number.isInteger(q) || q < 0 || q > 9999) { document.getElementById('qe').textContent = 'Scrivi un numero intero'; return; }
       chiudiPan();
-      accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: r.id || '', barcode: r.barre || '', descrizione: r.id ? '' : r.descr || '', q});
+      if (r.nuovo) salvaBarre(r.barre, r.id, dm);
+      accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: r.id || '', barcode: r.barre || '', descrizione: r.id ? dm : r.descr || '', q});
       toast('Salvato: ' + q, true); poi();
     };
-    dopoPan = poi;
-    document.getElementById('qx').onclick = () => { chiudiPan(); poi(); };
-    const qd = document.getElementById('qd'); if (qd) qd.onclick = () => { chiudiPan(); fuori('', r.id, poi); };
+    const esci = () => { if (r.nuovo) salvaBarre(r.barre, r.id, dm); poi(); };
+    dopoPan = esci;
+    document.getElementById('qx').onclick = () => { chiudiPan(); esci(); };
+    const qd = document.getElementById('qd'); if (qd) qd.onclick = () => { chiudiPan(); scegliMarca(r.id, (m, pz, nome) => quantita(Object.assign({}, r, {marca: m, pz, nome}), poi), () => quantita(r, poi)); };
     const qb = document.getElementById('qb'); if (qb) qb.onclick = () => {   // al contrario: prima il prodotto, poi il suo codice a barre
       const qv = document.getElementById('qvid'), qsm = document.getElementById('qsm'); qb.hidden = true; qv.hidden = false;
       leggi(qv, qsm, y => {
         const k = y.barre, v = k && BARRE[k];
         if (!k) { qsm.textContent = 'Questo è un QR del ripiano: inquadra il codice della confezione.'; return; }
         if (v && v[0] && v[0] !== r.id) { qsm.innerHTML = '<span class="bad">Questo codice è già di ' + esc(v[0]) + ' (' + esc(v[1] || '') + '). Se è sbagliato, scansionalo dalla pagina e premi «Non è questo prodotto».</span>'; }
-        else { if (!v || v[0] !== r.id) salvaBarre(k, r.id, ''); r.barre = k; qsm.textContent = v && v[0] === r.id ? 'Codice ' + k + ' confermato: era già di questo prodotto.' : 'Codice ' + k + ' aggiunto a questo prodotto.'; }
+        else { if (!v || v[0] !== r.id) salvaBarre(k, r.id, dm); r.barre = k; qsm.textContent = v && v[0] === r.id ? 'Codice ' + k + ' confermato: era già di questo prodotto.' : 'Codice ' + k + ' aggiunto a questo prodotto.'; }
         qv.hidden = true; ferma();
       });
     };
     const qa = document.getElementById('qa'); if (qa) qa.onclick = () => { chiudiPan(); abbina(r.barre, y => {
       if (gia > 0 && y.id && y.id !== r.id) {   // contato col prodotto sbagliato: il conteggio di chi conta passa al prodotto giusto
-        accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: r.id, barcode: '', descrizione: '', q: 0});
+        accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: r.id, barcode: '', descrizione: dm, q: 0});
         toast('Tolti ' + gia + ' da ' + r.id + ': scrivili sul prodotto giusto', true);
       }
       quantita(y, poi);
-    }, poi); };
+    }, poi, true); };
   };
   document.getElementById('il').addEventListener('aggiorna', elenco);
   elenco(); caricaInv().then(() => { if (location.hash === '#inventario' && pan.hidden) elenco(); });
