@@ -77,7 +77,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.7</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.8</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -676,12 +676,14 @@ function vInventario() {
     };
   };
   const quantita = (r, poi) => {
+    const poi0 = poi; poi = () => { const mv = document.getElementById('vid'); if (!mv || mv.hidden) ferma(); poi0(); };   // spegne la fotocamera usata nel pannello
     const x = IDX[r.id], z = LS.get('chi_' + SEDE, ''), k = r.id || (r.barre ? 'B:' + r.barre : 'D:' + norm(r.descr)), sc = sommaConteggi(righeInv(), BARRE), gia = (sc.perZona[z] || {})[k], altri = Object.keys(sc.perZona).filter(a => a !== z && sc.perZona[a][k] > 0).map(a => a + ' ' + sc.perZona[a][k]);
     if (r.id && !x) { alert('Il prodotto ' + r.id + ' non è nel catalogo di questa sede.'); poi(); return; }
     apriPan(`<h2>${esc(x ? breve(x.p) : r.descr || r.barre)}</h2><p>${x ? `<b>${esc(x.v)}</b><br><span class="mu">Confezione: ${esc(x.c)} · ${esc(x.id)}</span>` : '<span class="bad">da abbinare</span>'}</p>
       ${altri.length ? `<p class="mu" style="font-size:14px">Già contati da altri: ${esc(altri.join(', '))}. Scrivi solo quelli che hai contato tu, senza ricontare i loro.</p>` : ''}
       ${gia != null ? `<p class="bad" style="font-size:14px">Ne hai già contati ${gia}: scrivi il tuo totale aggiornato</p>` : ''}
       <label class="f" for="qq">Confezioni chiuse contate da ${esc(z)}</label><div class="step"><button id="qm">−</button><input id="qq" class="qn" style="flex:1;font-size:30px;font-weight:800" type="number" inputmode="numeric" min="0" max="9999" value="${gia != null ? gia : 1}"><button id="qp">+</button></div>
+      ${r.id && !r.barre ? `<div id="qbw" style="margin-top:10px"><video id="qvid" playsinline muted hidden></video><div class="mu" id="qsm"></div><button class="btn sec" id="qb">${Object.values(BARRE).some(v => v[0] === r.id) ? 'Aggiungi un altro codice a barre' : 'Scansiona il codice di questo prodotto'}</button></div>` : ''}
       <div class="err" id="qe"></div><button class="btn" id="qs">Salva</button>
       ${r.barre && x ? '<button class="btn sec" id="qa" style="margin-top:10px">Non è questo prodotto</button>' : ''}<button class="btn sec" id="qx" style="margin-top:10px">Annulla</button>`);
     const i = document.getElementById('qq');
@@ -696,6 +698,16 @@ function vInventario() {
     };
     dopoPan = poi;
     document.getElementById('qx').onclick = () => { chiudiPan(); poi(); };
+    const qb = document.getElementById('qb'); if (qb) qb.onclick = () => {   // al contrario: prima il prodotto, poi il suo codice a barre
+      const qv = document.getElementById('qvid'), qsm = document.getElementById('qsm'); qb.hidden = true; qv.hidden = false;
+      leggi(qv, qsm, y => {
+        const k = y.barre, v = k && BARRE[k];
+        if (!k) { qsm.textContent = 'Questo è un QR del ripiano: inquadra il codice della confezione.'; return; }
+        if (v && v[0] && v[0] !== r.id) { qsm.innerHTML = '<span class="bad">Questo codice è già di ' + esc(v[0]) + ' (' + esc(v[1] || '') + '). Se è sbagliato, scansionalo dalla pagina e premi «Non è questo prodotto».</span>'; }
+        else { salvaBarre(k, r.id, ''); qsm.textContent = 'Codice ' + k + ' aggiunto a questo prodotto.'; }
+        qv.hidden = true; ferma();
+      });
+    };
     const qa = document.getElementById('qa'); if (qa) qa.onclick = () => { chiudiPan(); abbina(r.barre, y => {
       if (gia > 0 && y.id && y.id !== r.id) {   // contato col prodotto sbagliato: il conteggio di chi conta passa al prodotto giusto
         accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: r.id, barcode: '', descrizione: '', q: 0});
