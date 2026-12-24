@@ -78,7 +78,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.18</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.19</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -760,7 +760,10 @@ async function caricaInv() {
 // Divisione per prodotto intero (tutte le sue varianti insieme): numero del prodotto pari = metà A, dispari = metà B.
 const META = {castions: 0, cassola: 0, trieste: 1, susegana: 1};
 const DIVIDI = true;                      // false = ogni sede scansiona tutto quello che ha
-const daScans = id => { const o = sedeObj(); if (!o) return false; if (o.area === 'laboratorio' || !DIVIDI) return true; const m = META[SEDE]; return m != null && parseInt(String(id).slice(1, 5), 10) % 2 === m; };
+// frese del laboratorio: non si scansionano (decisione CEO 24/12)
+let SENZA_SCAN = new Set(LS.get('senza_scan', []));
+fetch('senza_scansione.json', {cache: 'no-cache'}).then(r => r.ok ? r.json() : null).then(j => { if (Array.isArray(j)) { SENZA_SCAN = new Set(j); LS.set('senza_scan', j); } }).catch(() => {});
+const daScans = id => { const o = sedeObj(); if (!o) return false; if (o.area === 'laboratorio') return !SENZA_SCAN.has(id); if (!DIVIDI) return true; const m = META[SEDE]; return m != null && parseInt(String(id).slice(1, 5), 10) % 2 === m; };
 const haBarre = id => Object.values(BARRE).some(v => v[0] === id);
 // prodotti scansionati in QUESTA sede (righe di conteggio con il codice a barre): il doppio controllo è per sede, non vale la scansione dell'altro centro
 let SCAN_SEDE = new Set();
