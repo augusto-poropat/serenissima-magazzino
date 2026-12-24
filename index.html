@@ -78,7 +78,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.16</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.17</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -729,7 +729,7 @@ function vInventario() {
     const l = trovaVar(iq.value, 20);
     ir.innerHTML = l.map(x => `<div class="riga sc" data-i="${x.id}"><div class="t"><div class="n">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.c)} · ${esc(x.id)}</div>${daScans(x.id) && !SCAN_SEDE.has(x.id) ? '<span class="dsc">📷 da scansionare</span>' : ''}</div></div>`).join('') +
       (iq.value.trim().length > 2 && !daTesto(iq.value) ? '<div class="riga sc" id="inl"><div class="t mu">Non è nell\'elenco: contalo lo stesso con questo nome</div></div>' : '');
-    ir.querySelectorAll('[data-i]').forEach(e => e.onclick = () => { iq.value = ''; ir.innerHTML = ''; quantita({id: e.dataset.i}, riprendi); });
+    ir.querySelectorAll('[data-i]').forEach(e => e.onclick = () => { iq.value = ''; ir.innerHTML = ''; quantita({id: e.dataset.i, scan: true}, riprendi); });
     const nl = document.getElementById('inl'); if (nl) nl.onclick = () => { const d = iq.value.trim(); iq.value = ''; ir.innerHTML = ''; fuori(d, null, riprendi); };
   };
   iq.onkeydown = e => { if (e.key !== 'Enter') return; const r = daTesto(iq.value); if (r) { e.preventDefault(); iq.value = ''; ir.innerHTML = ''; letto(r); } };
@@ -756,7 +756,7 @@ function vInventario() {
         <button class="btn sec" id="icp" style="margin-top:10px">Copia la tabella dell'inventario</button>
         ${SESS.ruolo !== 'operatore' ? '<button class="btn sec" id="ich" style="margin-top:10px">Porta i totali nelle giacenze</button>' : ''}</div>`;
     el.querySelectorAll('[data-m]').forEach(e => e.onclick = () => { const i = s.info[e.dataset.m]; quantita(i.codice ? {id: i.codice, marca: i.marca, pz: i.pz} : {barre: i.barcode, descr: i.descr}, riprendi); });
-    el.querySelectorAll('[data-c]').forEach(e => e.onclick = () => quantita({id: e.dataset.c}, riprendi));
+    el.querySelectorAll('[data-c]').forEach(e => e.onclick = () => quantita({id: e.dataset.c, scan: true}, riprendi));
     el.querySelectorAll('[data-no]').forEach(b => b.onclick = ev => {   // prodotto che la sede non ha: conteggio 0 di chi conta, esce dalle liste
       ev.stopPropagation(); const z = chi();
       accodaX('c', {uid: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(), t: new Date().toISOString(), inventario: nomeInv(), zona: z, codice: b.dataset.no, barcode: '', descrizione: '', q: 0});
@@ -829,6 +829,7 @@ function vInventario() {
         qv.hidden = true; ferma();
       });
     };
+    if (r.scan && qb && daScans(r.id) && !scansionatiQui().has(r.id)) qb.click();   // toccando un prodotto da scansionare si apre subito la fotocamera
     document.getElementById('qn1').onclick = () => { document.getElementById('qq').value = 1; document.getElementById('qs').click(); };   // nessuna scatola chiusa: vale 1
     const qa = document.getElementById('qa'); if (qa) qa.onclick = () => { chiudiPan(); abbina(r.barre, y => {
       if (gia > 0 && y.id && y.id !== r.id) {   // contato col prodotto sbagliato: il conteggio di chi conta passa al prodotto giusto
