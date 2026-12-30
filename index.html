@@ -78,7 +78,7 @@ table.g input.gi.ko{border-color:var(--ko);background:#fde7e5;color:#14212b}
 </style>
 </head>
 <body>
-<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.19</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
+<header><b>Magazzino</b><small id="ver_app" style="opacity:.6;margin-left:6px;font-size:11px">v2.20</small><span id="sync">…</span><button class="ic" id="utente" aria-label="Account">👤</button>
   <div class="sub" id="sub"></div></header>
 <main id="main"></main>
 <div id="toast"><span id="tmsg"></span><button id="tundo">ANNULLA</button></div>
@@ -264,7 +264,7 @@ function aggiornaTesta() {
   sub.querySelectorAll('[data-area]').forEach(b => b.onclick = () => scegliArea(b.dataset.area));
   const sel = document.getElementById('selSede'); if (sel) sel.onchange = () => scegliSede(sel.value);
   // per ora solo l'inventario (CEO 24/12): le assistenti non vedono altro; chi ha la gestione la conserva
-  nav.innerHTML = SOLO_INV ? (SESS.gestione ? '<a href="#inventario" data-r="inventario"><span>▦</span>Inventario</a><a href="#g" data-r="g"><span>⚙</span>Gestione</a>' : '') :
+  nav.innerHTML = SOLO_INV ? (SESS.gestione ? '<a href="#inventario" data-r="inventario"><span>▦</span>Inventario</a><a href="#resoconto" data-r="resoconto"><span>☰</span>Resoconto</a><a href="#g" data-r="g"><span>⚙</span>Gestione</a>' : '') :
     `<a href="#" data-r="home"><span>⌕</span>Cerca</a><a href="#scan" data-r="scan"><span>▣</span>Scansiona</a><a href="#lista" data-r="lista"><span>☰</span>Venerdì</a><a href="#giacenze" data-r="giacenze"><span>▦</span>Giacenze</a>` +
     (SESS.gestione ? '<a href="#g" data-r="g"><span>⚙</span>Gestione</a>' : '');
   nav.style.display = nav.innerHTML ? '' : 'none';
@@ -735,11 +735,14 @@ const chi = () => { const n = LS.get('chi_' + SEDE, ''); if (n) return n; let t 
 const rigaC = x => [x.zona, x.codice, x.barcode, x.descrizione, x.q, SESS.email.split('@')[0]];
 let INV = {sede: null, nome: '', righe: []};
 /** {zona: {chiave: {sotto: quantità}}}: vale l'ultimo numero per zona e prodotto; i codici abbinati dopo il conteggio si sommano al loro prodotto. */
+function chiaveRiga(codice, barcode, descr, barre) {
+  const bd = barcode && barre[barcode] ? barre[barcode][1] : '', cod = codice || (barcode && barre[barcode] ? barre[barcode][0] : ''), dm = cod ? (marcaDi(descr) ? datiM(descr) : datiM(bd)) : {marca: '', pz: 0};
+  return {k: cod ? chiaveM(cod, dm.marca, dm.pz) : (barcode ? 'B:' + barcode : 'D:' + norm(descr)), sub: codice || !barcode ? '' : barcode, cod, dm, bd};
+}
 function sommaConteggi(righe, barre) {
   const z = {}, info = {};
   righe.forEach(([zona, codice, barcode, descr, q]) => {
-    const bd = barcode && barre[barcode] ? barre[barcode][1] : '', cod = codice || (barcode && barre[barcode] ? barre[barcode][0] : ''), dm = cod ? (marcaDi(descr) ? datiM(descr) : datiM(bd)) : {marca: '', pz: 0};
-    const k = cod ? chiaveM(cod, dm.marca, dm.pz) : (barcode ? 'B:' + barcode : 'D:' + norm(descr));
+    const {k, cod, dm, bd} = chiaveRiga(codice, barcode, descr, barre);
     const p = (z[zona] = z[zona] || {}); info[k] = {codice: cod, marca: dm.marca, pz: dm.pz, barcode, descr: cod ? '' : (descr || bd || '')};
     if (codice || !barcode) p[k] = {'': q}; else (p[k] = p[k] || {})[barcode] = q;
   });
@@ -772,7 +775,7 @@ const rigaInv = (x, no) => `<div class="riga sc" data-c="${x.id}"><div class="t"
 function vInventario() {
   if (INV.sede !== SEDE) INV = {sede: SEDE, nome: nomeInv(), righe: LS.get('inv_' + SEDE + '_' + nomeInv(), [])};
   M().innerHTML = `<div class="card"><h2>${esc(nomeInv())} · ${esc((sedeObj() || {}).nome || '')}</h2>
-    <p class="mu">Si conta tutto quello che c'è in studio, in un unico totale. Si può contare anche con più telefoni insieme: l'app somma i numeri di tutti.</p></div>
+    <p class="mu">Si conta tutto quello che c'è in studio, in un unico totale. Si può contare anche con più telefoni insieme: l'app somma i numeri di tutti.</p>${SESS.ruolo !== 'operatore' ? '<a class="btn sec" style="display:block;text-align:center;text-decoration:none" href="#resoconto">📋 Resoconto: cosa è stato contato</a>' : ''}</div>
   <div id="ic"><div class="card"><video id="vid" playsinline muted hidden></video><div class="mu" id="sm"></div>
     <button class="btn" id="ib">Scansiona</button>
     <input id="iq" type="search" style="margin-top:10px;border:2px solid var(--pr)" placeholder="Cerca a mano: nome, marca o codice" autocomplete="off" enterkeyhint="go"><div id="ir"></div>
@@ -1231,17 +1234,92 @@ async function gStorico() {
 }
 // ---------- smistamento viste ----------
 const SOLO_INV = true;   // app ridotta all'inventario (CEO 24/12/2026); false = app completa
+
+// ---------- resoconto dell'inventario (Clinic Manager e amministrazione): cosa è stato contato, da chi, quando ----------
+const RESO = {cat: {}};
+const oraIt = t => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleString('it-IT', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}).replace(',', ''); };
+const dopoChiusura = t => { const d = new Date(t); return !isNaN(d) && d.getFullYear() > new Date(Date.now() - 60 * 864e5).getFullYear(); };   // contato dal 1° gennaio: va riportato al 31/12
+async function datiSede(s, inv) {
+  if (!RESO.cat[s.id]) RESO.cat[s.id] = (await api('catalogo', {sede: s.id})).varianti;
+  const righe = (await api('conteggi', {sede: s.id, inventario: inv})).righe;
+  const cat = RESO.cat[s.id], ix = {}; cat.forEach(x => { ix[x.id] = x; });
+  const st = sommaConteggi(righe, BARRE), voci = {};
+  righe.forEach(([zona, codice, barcode, descr, q, chi, ora], i) => {   // storia per voce: ultimo valore per telefono, correzioni, ora
+    const c = chiaveRiga(codice, barcode, descr, BARRE), v = voci[c.k] = voci[c.k] || {k: c.k, cod: c.cod, tel: {}, ultima: '', n: 0};
+    const t = v.tel[zona + '\u0001' + c.sub] = v.tel[zona + '\u0001' + c.sub] || {zona, sub: c.sub, valori: []};
+    t.valori.push(q); t.ultima = {zona, codice, barcode, descr, chi, ora}; v.n++; if (String(ora) > v.ultima) v.ultima = String(ora);
+  });
+  const fatti = Object.values(voci).filter(v => v.cod && ix[v.cod]), fuori = Object.values(voci).filter(v => !(v.cod && ix[v.cod]) && st.tot[v.k] > 0);
+  const perCod = {}; fatti.forEach(v => { (perCod[v.cod] = perCod[v.cod] || []).push(v); });
+  const doppi = Object.keys(perCod).filter(c => new Set(perCod[c].flatMap(v => Object.values(v.tel).filter(t => t.valori[t.valori.length - 1] > 0).map(t => t.zona))).size > 1);
+  const piuTel = v => new Set(Object.values(v.tel).filter(t => t.valori[t.valori.length - 1] > 0).map(t => t.zona)).size > 1, doppiF = fuori.filter(piuTel);
+  const telefoni = {}; righe.forEach(r => { const t = telefoni[r[0]] = telefoni[r[0]] || {n: 0, ultima: '', chi: r[5]}; t.n++; if (String(r[6]) > t.ultima) t.ultima = String(r[6]); });
+  return {s, cat, ix, st, voci, fatti, fuori, doppi, doppiF, perCod, telefoni, contati: new Set(fatti.map(v => v.cod)), dopo: righe.filter(r => dopoChiusura(r[6])).length};
+}
+async function vResoconto(id) {
+  const inv = nomeInv(), sedi = SESS.sedi.filter(s => !id || s.id === id);
+  M().innerHTML = `<div class="card"><a href="${id ? '#resoconto' : '#inventario'}" class="mu">← ${id ? 'Tutte le sedi' : 'Inventario'}</a><h2>Resoconto · ${esc(inv)}</h2><div class="mu">Leggo i conteggi…</div></div>`;
+  const D = [];
+  for (const s of sedi) { try { D.push(await datiSede(s, inv)); } catch (e) { if (e.codice === 'non_autorizzato') { accessoScaduto(); M().innerHTML = '<div class="card">Accesso scaduto: rientra e riapri il resoconto.</div>'; return; } D.push({s, err: e.message}); } }
+  if (location.hash.slice(1).split('/')[0] !== 'resoconto') return;
+  const testa = `<div class="card"><a href="${id ? '#resoconto' : '#inventario'}" class="mu">← ${id ? 'Tutte le sedi' : 'Inventario'}</a><h2 style="margin-bottom:4px">Resoconto · ${esc(inv)}</h2><div class="mu">Aggiornato alle ${esc(oraIt(new Date()))}. Il valore vale al 31/12: quello che si conta da gennaio va corretto con le entrate e le uscite dei giorni dopo.</div></div>`;
+  if (!id) {
+    M().innerHTML = testa + D.map(d => {
+      if (d.err) return `<div class="card"><h3 style="margin-top:0">${esc(d.s.nome)}</h3><div class="mu">Non riesco a leggere: ${esc(d.err)}</div></div>`;
+      const n = d.contati.size, tot = d.cat.length, pct = tot ? Math.round(100 * n / tot) : 0, tel = Object.values(d.telefoni), ult = tel.map(t => t.ultima).sort().pop();
+      return `<a class="card" style="display:block;color:inherit;text-decoration:none" href="#resoconto/${encodeURIComponent(d.s.id)}"><h3 style="margin:0">${esc(d.s.nome)}</h3>
+        <div style="height:10px;border-radius:5px;background:var(--li);margin:8px 0 6px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--pr)"></div></div>
+        <div><b>${n} su ${tot}</b> prodotti dell'elenco contati (${pct}%)${d.fuori.length ? ' · ' + d.fuori.length + ' fuori elenco' : ''}</div>
+        <div class="mu">${tel.length ? tel.length + (tel.length === 1 ? ' telefono' : ' telefoni') + ' · ultimo conteggio ' + esc(oraIt(ult)) : 'Non ancora iniziato'}${d.doppi.length + d.doppiF.length ? ' · <span class="bad">' + (d.doppi.length + d.doppiF.length) + ' da controllare</span>' : ''}${d.dopo ? ' · ' + d.dopo + (d.dopo === 1 ? ' riga' : ' righe') + ' di gennaio' : ''}</div></a>`;
+    }).join('');
+    return;
+  }
+  const d = D[0]; if (!d || d.err) { M().innerHTML = testa + `<div class="card">Non riesco a leggere: ${esc(d ? d.err : 'sede')}</div>`; return; }
+  const nomeV = v => { const x = d.ix[v.cod], i = d.st.info[v.k] || {}, im = !v.cod && impNome(i.descr || ''); if (im) return [im.descr, im.marca + ' · ' + im.ref]; if (x) return [breve(x.p), [x.v, i.marca, i.pz ? i.pz + ' pz' : '', x.id].filter(Boolean).join(' · ')]; return [i.descr || (i.barcode ? 'Codice a barre ' + i.barcode : '?'), i.barcode && i.descr ? i.barcode : 'da abbinare a un prodotto']; };
+  const storia = v => Object.values(v.tel).map(t => `${esc(t.zona)}${t.valori.length > 1 ? ': ' + t.valori.join(' → ') : ''} · ${esc(oraIt(t.ultima.ora))}${dopoChiusura(t.ultima.ora) ? ' <span class="bad">gennaio</span>' : ''}`).join('<br>');
+  const riga = v => { const [a, b] = nomeV(v); return `<div class="riga sc" data-k="${esc(v.k)}"><div class="t"><div class="n" style="white-space:normal">${esc(a)}</div><div class="mu">${esc(b)}</div><div class="mu" style="font-size:12px">${storia(v)}</div></div><span class="g">${d.st.tot[v.k]}</span></div>`; };
+  const recenti = l => l.slice().sort((a, b) => a.ultima < b.ultima ? 1 : -1);
+  const tel = Object.entries(d.telefoni), manc = d.cat.filter(x => !d.contati.has(x.id));
+  M().innerHTML = testa + `<div class="card"><h3 style="margin:0">${esc(d.s.nome)}: ${d.contati.size} su ${d.cat.length} contati</h3>
+      <div class="mu" style="margin-top:6px">${tel.map(([z, t]) => `${esc(z)} (${esc(t.chi)}): ${t.n} righe, ultima ${esc(oraIt(t.ultima))}`).join('<br>') || 'Nessun conteggio'}</div>
+      <div class="mu" style="margin-top:6px">Vale l'ultimo numero inserito da ogni telefono; i numeri di telefoni diversi si sommano. Tocca un prodotto per correggerlo.</div></div>
+    ${d.doppi.length + d.doppiF.length ? `<div class="card" style="background:var(--wab);border:2px solid var(--wa)"><h3 style="margin-top:0;color:var(--wa)">Da controllare: ${d.doppi.length + d.doppiF.length}</h3><div class="mu">Lo stesso prodotto contato da più telefoni: i numeri si sommano. Se due persone hanno contato la stessa scatola, metti 0 su uno dei due telefoni.</div>${d.doppi.map(c => recenti(d.perCod[c]).map(riga).join('')).join('')}${recenti(d.doppiF).map(riga).join('')}</div>` : ''}
+    <div class="card"><details><summary class="btn sec" style="list-style:none;text-align:center">Contati: ${d.fatti.length} righe, dal più recente</summary>${recenti(d.fatti).map(riga).join('')}</details></div>
+    <div class="card"><details><summary class="btn sec" style="list-style:none;text-align:center">Non ancora contati: ${manc.length}</summary>${manc.map(x => `<div class="riga"><div class="t"><div class="n" style="white-space:normal">${esc(breve(x.p))}</div><div class="mu">${esc(x.v)} · ${esc(x.c)} · ${esc(x.id)}</div></div></div>`).join('')}</details></div>
+    ${d.fuori.length ? `<div class="card"><details><summary class="btn sec" style="list-style:none;text-align:center">Fuori elenco: ${d.fuori.length}</summary><div class="mu" style="margin:8px 0">Scritti a mano o con un codice a barre non ancora abbinato. Li abbina l'amministrazione in Gestione › Da abbinare.</div>${recenti(d.fuori).map(riga).join('')}</details></div>` : ''}`;
+  M().querySelectorAll('[data-k]').forEach(e => e.onclick = () => correggi(d, d.voci[e.dataset.k], nomeV(d.voci[e.dataset.k])));
+}
+function correggi(d, v, [a, b]) {
+  const tt = Object.values(v.tel);
+  apriPan(`<h2>Correggi</h2><p><b>${esc(a)}</b><br><span class="mu">${esc(b)} · ${esc(d.s.nome)}</span></p>
+    ${tt.map((t, i) => `<label class="f" for="rc${i}">${esc(t.zona)}${t.sub ? ' · ' + esc(t.sub) : ''} (${esc(t.ultima.chi)}, ${esc(oraIt(t.ultima.ora))})</label><input id="rc${i}" type="number" inputmode="numeric" min="0" max="9999" value="${t.valori[t.valori.length - 1]}">`).join('')}
+    <p class="mu">Il numero nuovo sostituisce quello di quel telefono. Metti 0 se era contato due volte.</p><div class="mu" id="rce" style="color:var(--ko)"></div>
+    <button class="btn" id="rcs">Salva</button><button class="btn sec" id="rcx" style="margin-top:8px">Annulla</button>`);
+  document.getElementById('rcx').onclick = chiudiPan;
+  document.getElementById('rcs').onclick = async () => {
+    const t0 = new Date().toISOString(), uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()), righe = [];
+    for (let i = 0; i < tt.length; i++) {
+      const q = parseInt(document.getElementById('rc' + i).value, 10), t = tt[i];
+      if (!(q >= 0 && q <= 9999)) { document.getElementById('rce').textContent = 'Numero non valido'; return; }
+      if (q !== t.valori[t.valori.length - 1]) righe.push({uid: uid(), t: t0, inventario: nomeInv(), zona: t.zona, codice: t.ultima.codice, barcode: t.ultima.barcode, descrizione: t.ultima.descr, q});
+    }
+    if (!righe.length) { chiudiPan(); return; }
+    try { const r = await api('conta', null, {sede: d.s.id, righe}); if (r.scartate) throw new Error('Il server ha scartato ' + r.scartate + ' righe'); chiudiPan(); toast('Corretto', true); vResoconto(d.s.id); }
+    catch (er) { document.getElementById('rce').textContent = er.codice === 'non_autorizzato' ? 'Accesso scaduto: rientra' : er.message; }
+  };
+}
 function render() {
   const h = location.hash.slice(1);
-  if (SOLO_INV && SESS && h !== 'login' && h !== 'account' && h !== 'inventario' && !inGestione(h)) { location.replace('#inventario'); return; }
+  if (SOLO_INV && SESS && h !== 'login' && h !== 'account' && h !== 'inventario' && !inGestione(h) && !h.startsWith('resoconto')) { location.replace('#inventario'); return; }
   if (h !== 'scan' && h !== 'inventario') ferma();
   chiudiPan();
-  const r = h.startsWith('v/') ? 'var' : inGestione(h) ? 'g' : (h || 'home');
+  const r = h.startsWith('v/') ? 'var' : inGestione(h) ? 'g' : h.startsWith('resoconto') ? 'resoconto' : (h || 'home');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
   M().className = '';
   if (!SESS || h === 'login') { vLogin(); return; }
   if (r === 'g') { if (!SESS.gestione) { location.hash = ''; return; } vGestione(h); window.scrollTo(0, 0); return; }
   if (r === 'account') { vAccount(); return; }
+  if (h === 'resoconto' || h.startsWith('resoconto/')) { if (SESS.ruolo === 'operatore') { location.hash = '#inventario'; return; } vResoconto(decodeURIComponent(h.split('/')[1] || '')); window.scrollTo(0, 0); return; }
   if (!SEDE) { vScegliSede(); return; }
   if (!CAT) { M().innerHTML = '<div class="card">Primo avvio: scarico il catalogo…</div>'; return; }
   if (r === 'var') vVar(decodeURIComponent(h.slice(2)).toUpperCase());
